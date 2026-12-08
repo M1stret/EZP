@@ -62,8 +62,9 @@ async fn unlock(state: State<'_, AppState>, password: Option<String>) -> Result<
         }
     }
     let pfx = state.cfg.lock().unwrap().pfx_path();
+    let pw_for_task = password.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
-        esign_core::certgen::load_pfx(&pfx, password.as_deref())
+        esign_core::certgen::load_pfx(&pfx, pw_for_task.as_deref())
     })
     .await
     .map_err(|e| err(e))?

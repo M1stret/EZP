@@ -10,7 +10,7 @@ use esign_core::config::Config;
 use esign_core::secret::SecretHolder;
 use esign_pdf::{check_pdf, sign_one, PdfCheckResult, SignResult};
 use serde::Serialize;
-use tauri::{Manager, State};
+use tauri::{Emitter, Manager, State};
 
 /// Пароль живёт в памяти 15 минут (как в Python-версии).
 const PASSWORD_TTL: Duration = Duration::from_secs(15 * 60);
@@ -212,8 +212,9 @@ fn cert_status(state: State<'_, AppState>) -> CertStatus {
 #[tauri::command]
 async fn generate_cert(state: State<'_, AppState>, password: Option<String>) -> Result<esign_core::certgen::CertInfo, String> {
     let cfg = state.cfg.lock().unwrap().clone();
+    let pw_for_task = password.clone();
     let info = tauri::async_runtime::spawn_blocking(move || {
-        esign_core::certgen::generate_certificate(&cfg, password.as_deref())
+        esign_core::certgen::generate_certificate(&cfg, pw_for_task.as_deref())
     })
     .await
     .map_err(err)?

@@ -21,12 +21,15 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:"
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:"
     }
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis", "msi"],
+    "targets": [
+      "nsis",
+      "msi"
+    ],
     "shortDescription": "Личная электронная подпись документов (PDF, любые файлы)",
     "longDescription": "EZP: подпись PDF с штампом и QR-кодом, PAdES (TSA/LTV), отсоединённые подписи, журнал с хеш-цепочкой.",
     "icon": [
@@ -37,11 +40,32 @@
       "icons/icon.ico"
     ],
     "windows": {
-      "webviewInstallMode": { "type": "embedBootstrapper" },
-      "nsis": { "installMode": "currentUser", "languages": ["Russian", "English"] },
+      "webviewInstallMode": {
+        "type": "embedBootstrapper"
+      },
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": [
+          "Russian",
+          "English"
+        ]
+      },
       "fileAssociations": [
-        { "ext": "pdf", "name": "PDF-документ", "role": "Sign" }
+        {
+          "ext": "pdf",
+          "name": "PDF-документ",
+          "role": "Sign"
+        }
       ]
-    }
+    },
+    "fileAssociations": [
+      {
+        "ext": [
+          "pdf"
+        ],
+        "name": "PDF-документ",
+        "description": "Документ PDF — подписать или проверить"
+      }
+    ]
   }
 }

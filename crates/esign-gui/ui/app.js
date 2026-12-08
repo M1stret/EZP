@@ -536,7 +536,7 @@ function fillSettings() {
   drawStampPreview();
 }
 function readSettings() {
-  const c = { ...state.cfg };
+  const c = { ...state.cfg, stamp_box: [...state.cfg.stamp_box] };
   $('settingsForm').querySelectorAll('[name]').forEach((el) => {
     const n = el.name;
     if (n === 'stamp_color_pick') return;
@@ -548,6 +548,7 @@ function readSettings() {
   return c;
 }
 function setupSettings() {
+  $('settingsForm').addEventListener('submit', (ev) => ev.preventDefault()); // Enter в поле не перезагружает страницу
   $('btnSaveSettings').onclick = async () => {
     const c = readSettings();
     try {

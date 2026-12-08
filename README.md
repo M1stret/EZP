@@ -18,14 +18,24 @@ tests/interop/  проверка совместимости с Python-верси
 
 Нужны [Rust stable](https://rustup.rs) (1.88+) и WebView2 (в Windows 11 уже есть; иначе Tauri скачает bootstrapper при установке).
 
-```bat
-git clone <этот репозиторий>
-cd EZP-Rust
-cargo build --release                 ;; esign-core + esign-pdf + esign-cli  → target\release\esign.exe
+Всё сразу (CLI + GUI + установщик):
 
+```powershell
+git clone https://github.com/M1stret/EZP.git
+cd EZP
+.\build.bat          # в PowerShell нужен префикс .\ ; в cmd — просто build.bat
+```
+
+Результат: `dist\esign.exe` (консоль), `dist\ESign.exe` (окно),
+`crates\esign-gui\target\release\bundle\nsis\*.exe` (установщик).
+
+По шагам:
+
+```bat
+cargo build --release                 :: esign-core + esign-pdf + esign-cli → target\release\esign.exe
 cd crates\esign-gui
-cargo tauri build                     ;; установщик .exe (NSIS/MSI) + портативный .exe в target\release\esign-gui.exe
-cargo tauri dev                       ;; режим разработчика с горячей перезагрузкой интерфейса
+cargo tauri build                     :: установщик (NSIS/MSI) + target\release\esign-gui.exe
+cargo tauri dev                       :: режим разработчика с горячей перезагрузкой интерфейса
 ```
 
 `cargo tauri` — это `cargo install tauri-cli --version "^2"`.

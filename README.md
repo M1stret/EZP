@@ -14,6 +14,17 @@ docs/          план миграции (MIGRATION_PLAN.md) и процедур
 tests/interop/  проверка совместимости с Python-версией (pyHanko ↔ Rust)
 ```
 
+## Интерфейс
+
+Стиль GNOME / libadwaita: плоские карточки, нейтральная палитра, один акцент, переключатели вместо флажков, тёмная тема по системной настройке.
+
+![Подписание](docs/screenshots/sign-light.png)
+
+## Скачанные готовые файлы
+
+Готовые сборки для Windows (без установки Rust): вкладка **Actions** → последний успешный запуск *Build Windows .exe* → **Artifacts**
+(`esign-cli-windows-x64`, `ESign-windows-x64`). Для версии в разделе **Releases** поставьте тег: `git tag v0.1.0 && git push origin v0.1.0`.
+
 ## Быстрый старт (Windows)
 
 Нужны [Rust stable](https://rustup.rs) (1.88+) и WebView2 (в Windows 11 уже есть; иначе Tauri скачает bootstrapper при установке).

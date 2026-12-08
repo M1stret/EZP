@@ -59,12 +59,14 @@
 
       <div class="sidebar-footer">
         <div class="keybox" id="lockCard">
-          <svg class="icon key-icon" id="lockIcon"><use href="#i-lock"/></svg>
-          <div class="key-text">
-            <div class="key-title" id="lockText">Ключ заблокирован</div>
-            <div class="key-sub" id="lockSub">Пароль не введён</div>
+          <div class="keybox-top">
+            <svg class="icon key-icon" id="lockIcon"><use href="#i-lock"/></svg>
+            <div class="key-text">
+              <div class="key-title" id="lockText">Ключ заблокирован</div>
+              <div class="key-sub" id="lockSub">Пароль не введён</div>
+            </div>
           </div>
-          <button class="btn flat small" id="lockBtn">Ввести…</button>
+          <button class="btn small" id="lockBtn">Ввести пароль…</button>
         </div>
         <div class="version" id="version">Версия —</div>
       </div>
@@ -418,8 +420,8 @@
                   <div class="field"><label>Ширина</label><input type="number" name="stamp_box_2" min="10" /></div>
                   <div class="field"><label>Высота</label><input type="number" name="stamp_box_3" min="10" /></div>
                 </div>
-                <div class="field-row three">
-                  <div class="field"><label>Цвет текста и рамки</label><div class="color-row"><input type="color" name="stamp_color_pick" id="stampColorPick" /><input type="text" name="stamp_color" class="mono" /></div></div>
+                <div class="field"><label>Цвет текста и рамки</label><div class="color-row"><input type="color" name="stamp_color_pick" id="stampColorPick" /><input type="text" name="stamp_color" class="mono" /></div></div>
+                <div class="field-row">
                   <div class="field"><label>Размер шрифта, pt</label><input type="number" name="stamp_font_size" min="4" max="48" /></div>
                   <div class="field"><label>Интерлиньяж, pt</label><input type="number" name="stamp_leading" min="4" max="96" /></div>
                 </div>

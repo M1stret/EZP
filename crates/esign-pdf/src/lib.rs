@@ -15,7 +15,7 @@ pub mod stamp;
 pub mod verify;
 
 pub use scan::scan_pdf_active;
-pub use sign::{sign_one, SignResult};
+pub use sign::{page_info, sign_one, SignResult};
 pub use verify::{check_pdf, PdfCheckResult, SignatureInfo};
 
 use thiserror::Error;

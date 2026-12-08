@@ -83,6 +83,17 @@
 
       <!-- ---------- Подписание ---------- -->
       <section class="page active" id="page-sign">
+        <div class="card testkey hidden" id="testKeyCard">
+          <div class="testkey-icon"><svg class="icon"><use href="#i-key"/></svg></div>
+          <div class="testkey-text">
+            <div class="testkey-title">Ключ ещё не создан</div>
+            <div class="testkey-sub">Для подписания нужен личный ключ и сертификат. В один клик можно создать <b>тестовый ключ без пароля</b> — подпись будет ставиться сразу. Для настоящих документов зайдите в «Сертификат» и укажите свои данные.</div>
+          </div>
+          <div class="testkey-actions">
+            <button class="btn suggested" id="btnMakeTestKey">Создать тестовый ключ</button>
+            <button class="btn flat" id="btnGoCert">Настроить сертификат</button>
+          </div>
+        </div>
         <div class="grid-2">
           <div class="stack">
             <div class="segmented" id="signMode">
@@ -413,12 +424,50 @@
             <div class="card">
               <h2 class="card-title">Штамп</h2>
               <div class="form">
-                <div class="field"><label>Заголовок штампа</label><input type="text" name="stamp_header" /></div>
-                <div class="field-row four">
-                  <div class="field"><label>X</label><input type="number" name="stamp_box_0" min="0" /></div>
-                  <div class="field"><label>Y</label><input type="number" name="stamp_box_1" min="0" /></div>
-                  <div class="field"><label>Ширина</label><input type="number" name="stamp_box_2" min="10" /></div>
-                  <div class="field"><label>Высота</label><input type="number" name="stamp_box_3" min="10" /></div>
+                <div class="field"><label>Заголовок штампа</label><input type="text" name="stamp_header" placeholder="Документ подписан электронной подписью" /></div>
+
+                <div class="field"><label>Какие данные писать</label>
+                  <div class="check-grid">
+                    <label class="check-item"><input type="checkbox" name="stamp_show_header" />Заголовок</label>
+                    <label class="check-item"><input type="checkbox" name="stamp_show_title" />Должность</label>
+                    <label class="check-item"><input type="checkbox" name="stamp_show_organization" />Организация</label>
+                    <label class="check-item"><input type="checkbox" name="stamp_show_unit" />Подразделение</label>
+                    <label class="check-item"><input type="checkbox" name="stamp_show_email" />E-mail</label>
+                    <label class="check-item"><input type="checkbox" name="stamp_show_city" />Город и регион</label>
+                    <label class="check-item"><input type="checkbox" name="stamp_show_date" />Дата и время (UTC)</label>
+                    <label class="check-item"><input type="checkbox" name="stamp_show_validity" />Срок действия</label>
+                    <label class="check-item"><input type="checkbox" name="stamp_show_serial" />Номер сертификата</label>
+                    <label class="check-item"><input type="checkbox" name="stamp_show_fingerprint" />Отпечаток SHA-256</label>
+                    <label class="check-item"><input type="checkbox" name="stamp_show_selfsigned" />«Самоподписанный сертификат»</label>
+                  </div>
+                </div>
+
+                <div class="field"><label>Дополнительный текст (до 3 строк)</label><textarea name="stamp_extra" rows="3" placeholder="Например:&#10;Документ № 12-А&#10;Основание: приказ № 7"></textarea></div>
+
+                <div class="field"><label>Логотип организации (PNG)</label>
+                  <div class="color-row"><input type="text" name="stamp_logo_path" id="logoPath" placeholder="Пусто — без логотипа" readonly /><button type="button" class="btn" id="btnPickLogo">Выбрать…</button><button type="button" class="icon-btn" id="btnClearLogo" title="Убрать логотип"><svg class="icon"><use href="#i-close"/></svg></button></div>
+                  <div class="muted small" id="logoMeta"></div>
+                  <p class="note inline">Логотип — цветной или чёрно-белый — рисуется силуэтом в цвет текста штампа: фирменный знак единым цветом с остальной подписью.</p>
+                </div>
+
+                <div class="field-row">
+                  <div class="field"><label>Высота логотипа, pt</label><input type="number" name="stamp_logo_height" min="8" max="200" /></div>
+                  <div class="field"><label>Страница штампа</label><select name="stamp_page" id="stampPageSelect"></select></div>
+                </div>
+
+                <div class="rows inset">
+                  <label class="row"><span class="row-text"><span class="row-title">Высота подстраивается под текст</span><span class="row-sub">Иначе — ровно «Высота» из размеров штампа ниже</span></span><input type="checkbox" class="switch" name="stamp_auto_height" /></label>
+                </div>
+
+                <div class="field"><label>Размер и положение, pt</label>
+                  <div class="field-row four">
+                    <div class="field"><label>X</label><input type="number" name="stamp_box_0" min="0" /></div>
+                    <div class="field"><label>Y</label><input type="number" name="stamp_box_1" min="0" /></div>
+                    <div class="field"><label>Ширина</label><input type="number" name="stamp_box_2" min="10" /></div>
+                    <div class="field"><label>Высота</label><input type="number" name="stamp_box_3" min="10" /></div>
+                  </div>
+                  <p class="note inline">Y — от нижнего края страницы (как в PDF). Точные значения можно не считать руками:</p>
+                  <div class="actions" style="margin-top:4px"><button type="button" class="btn" id="btnPlace"><svg class="icon"><use href="#i-image"/></svg>Расположить на странице мышью…</button></div>
                 </div>
                 <div class="field"><label>Цвет текста и рамки</label><div class="color-row"><input type="color" name="stamp_color_pick" id="stampColorPick" /><input type="text" name="stamp_color" class="mono" /></div></div>
                 <div class="field-row">
@@ -428,9 +477,21 @@
                 <div class="field"><label>Файл шрифта (TTF с кириллицей)</label><div class="color-row"><input type="text" name="font_path" placeholder="Пусто — системный" /><button type="button" class="btn" id="btnPickFont">Выбрать…</button></div></div>
                 <div class="field">
                   <label>Предпросмотр</label>
-                  <canvas id="stampCanvas" width="480" height="240"></canvas>
+                  <div class="stamp-preview"><img id="stampPreviewImg" alt="Предпросмотр штампа" /></div>
+                  <div class="muted small" id="stampPreviewMeta">—</div>
                 </div>
               </div>
+            </div>
+
+            <div class="card">
+              <h2 class="card-title">Доверие и просмотрщики</h2>
+              <p class="muted small" style="margin-bottom:10px">FineReader, Acrobat и браузеры могут показывать «подпись недействительна» или «неизвестный издатель», пока ваш самоподписанный сертификат не добавлен в хранилище доверия. Сама подпись при этом математически верна — вопрос только в доверии издателю.</p>
+              <div class="actions">
+                <button type="button" class="btn" id="btnTrustInstall">Установить в доверенные (Windows)</button>
+                <button type="button" class="btn flat" id="btnExportCert"><svg class="icon"><use href="#i-download"/></svg>Экспорт сертификата…</button>
+              </div>
+              <p class="note hidden" id="trustMsg"></p>
+              <p class="note">У некоторых просмотрщиков своё хранилище: <b>Acrobat</b> — Правка → Установки → Подписи → Удостоверения → Импорт; <b>FineReader</b> использует хранилище Windows (кнопка слева). В <b>LibreOffice</b>: Файл → Цифровые подписи — сертификат нужно добавить в список доверенных.</p>
             </div>
 
             <div class="card">
@@ -456,6 +517,27 @@
   </div>
 
   <!-- ===================== Диалоги ===================== -->
+  <div class="modal-backdrop hidden" id="placeModal">
+    <div class="dialog wide" role="dialog" aria-modal="true">
+      <div class="dialog-body">
+        <h3 class="dialog-title">Расположение штампа на странице</h3>
+        <p class="muted small">Страница показана по реальным пропорциям (A4, если PDF не выбран). <b>Перетаскивайте штамп мышью</b>, потяните за уголок, чтобы изменить размер. X, Y, Ширина и Высота в настройках обновятся автоматически.</p>
+        <div class="place-toolbar">
+          <button type="button" class="btn" id="placePickPdf"><svg class="icon"><use href="#i-file"/></svg>Выбрать PDF…</button>
+          <span class="muted small" id="placePdfName">A4 · PDF не выбран</span>
+          <label class="muted small" style="margin-left:auto;display:flex;align-items:center;gap:6px">Страница<select id="placePage" class="place-page"></select></label>
+        </div>
+        <div class="place-canvas-wrap"><canvas id="placeCanvas"></canvas></div>
+        <div class="place-readout muted mono" id="placeReadout">—</div>
+      </div>
+      <div class="dialog-foot">
+        <button class="btn flat" id="placeCancel">Отмена</button>
+        <button class="btn flat" id="placeDefault">По умолчанию</button>
+        <button class="btn suggested" id="placeApply">Применить и сохранить</button>
+      </div>
+    </div>
+  </div>
+
   <div class="modal-backdrop hidden" id="pwModal">
     <div class="dialog" role="dialog" aria-modal="true">
       <div class="dialog-body">

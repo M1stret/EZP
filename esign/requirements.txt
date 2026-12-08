@@ -1,0 +1,12 @@
+cryptography>=42.0
+pyhanko[opentype]>=0.25.0
+uharfbuzz>=0.37.0
+fonttools>=4.40.0
+pymupdf>=1.24.0
+pyhanko-certvalidator>=0.26.0
+
+# QR-код в штампе (verify_url)
+qrcode>=7.4
+
+# Опционально: drag-and-drop файлов в окно приложения
+# tkinterdnd2>=0.3.0

@@ -1,0 +1,31 @@
+{
+  "common_name": "Мансков Сергей Анатольевич",
+  "title": "Директор",
+  "organization": "КГБУ ДО «Детский технопарк Алтайского края «Кванториум.22»",
+  "unit": "Дирекция",
+  "country": "RU",
+  "region": "Алтайский край",
+  "city": "Барнаул",
+  "email": "CHANGE-ME@example.ru",
+  "key_size": 3072,
+  "valid_days": 730,
+  "output_dir": "cert",
+  "tsa_url": "",
+  "verify_url": "",
+  "embed_validation_info": true,
+  "pades_lta": false,
+  "invisible_signature": false,
+  "docmdp_no_changes": false,
+  "allow_active_content": false,
+  "font_path": "",
+  "stamp_box": [
+    40,
+    56,
+    244,
+    140
+  ],
+  "stamp_header": "Документ подписан электронной подписью",
+  "stamp_color": "#21305F",
+  "stamp_font_size": 8,
+  "stamp_leading": 10
+}

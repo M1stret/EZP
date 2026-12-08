@@ -68,10 +68,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          Get-ChildItem out -Recurse -Filter *.exe | ForEach-Object {
-            $name = if ($_.Name -eq 'esign.exe') { 'esign-cli-windows-x64.exe' } elseif ($_.Name -eq 'esign-gui.exe') { 'ESign-windows-x64.exe' } else { 'ESign-setup-windows-x64.exe' }
-            Copy-Item $_.FullName "out\$name" -Force
-          }
+          # Явные копии: PowerShell сравнивает строки без учёта регистра,
+          # поэтому сравнение имени файла ('esign.exe' и 'ESign.exe') здесь не годится.
+          Copy-Item out\esign-cli-windows-x64\esign.exe out\esign-cli-windows-x64.exe -Force -ErrorAction Stop
+          Copy-Item out\ESign-windows-x64\ESign.exe out\ESign-windows-x64.exe -Force -ErrorAction Stop
+          Copy-Item out\ESign-windows-x64\ESign_*-setup.exe out\ESign-setup-windows-x64.exe -Force -ErrorAction Stop
           $tag = "${{ github.ref_name }}"
           if (-not (gh release view $tag 2>$null)) { gh release create $tag --generate-notes --title "EZP $tag" }
           gh release upload $tag out\esign-cli-windows-x64.exe out\ESign-windows-x64.exe out\ESign-setup-windows-x64.exe --clobber

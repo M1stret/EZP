@@ -53,9 +53,11 @@
     },
     "fileAssociations": [
       {
-        "ext": "pdf",
-        "name": "PDF-документ",
-        "role": "Sign"
+        "ext": [
+          "pdf"
+        ],
+        "name": "PDF document",
+        "description": "PDF document for signing or verification"
       }
     ]
   }

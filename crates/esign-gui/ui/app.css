@@ -339,7 +339,8 @@ h1, h2, h3 { margin: 0; }
 
 /* ---------------- Диалоги, уведомления ---------------- */
 .modal-backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.45); display: grid; place-items: center; z-index: 50; animation: fade .15s ease-out; }
-.dialog { width: min(420px, 92vw); background: var(--card-bg); border: 1px solid var(--card-border); border-radius: var(--radius); box-shadow: var(--shadow); overflow: hidden; }
+.dialog { width: min(420px, 92vw); background: var(--card-bg); border: 1px solid var(--card-border); border-radius: var(--radius); box-shadow: var(--shadow); overflow: hidden; max-height: 94vh; display: flex; flex-direction: column; }
+.dialog-body { overflow-y: auto; }
 .dialog-body { padding: 18px 18px 6px; }
 .dialog-title { font-size: 15px; font-weight: 700; margin-bottom: 6px; }
 .dialog-body p { margin: 0 0 12px; color: var(--text-2); font-size: 13.5px; }
@@ -366,3 +367,40 @@ h1, h2, h3 { margin: 0; }
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 999px; border: 3px solid transparent; background-clip: content-box; }
 ::-webkit-scrollbar-thumb:hover { background: var(--text-3); border: 3px solid transparent; background-clip: content-box; }
+
+/* ---------- Расширенные настройки штампа ---------- */
+.check-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px 14px; }
+.check-item { display: flex; align-items: center; gap: 8px; padding: 5px 2px; font-size: 13px; color: var(--text); cursor: pointer; border-radius: var(--radius-sm); }
+.check-item:hover { background: var(--shade); }
+.check-item input { accent-color: var(--accent); width: 15px; height: 15px; }
+.field textarea {
+  padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm);
+  background: var(--field-bg, transparent); color: var(--text); font: inherit; resize: vertical;
+}
+.field textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+.note.inline { margin-top: 6px; }
+.small { font-size: 12px; }
+.rows.inset { margin-bottom: 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 2px 10px; }
+.stamp-preview { border: 1px solid var(--border); border-radius: var(--radius-sm); background: #fff; padding: 10px; display: flex; justify-content: center; }
+.stamp-preview img { max-width: 100%; height: auto; display: block; }
+
+/* ---------- Тестовый ключ (CTA на странице подписания) ---------- */
+.testkey {
+  display: flex; align-items: center; gap: 16px; margin-bottom: 16px;
+  border-left: 3px solid var(--accent);
+}
+.testkey-icon { flex: 0 0 auto; width: 46px; height: 46px; border-radius: 12px; background: var(--accent-soft); display: flex; align-items: center; justify-content: center; }
+.testkey-icon .icon { width: 24px; height: 24px; color: var(--accent); }
+.testkey-text { flex: 1 1 auto; min-width: 0; }
+.testkey-title { font-weight: 700; font-size: 14px; }
+.testkey-sub { color: var(--text-2); font-size: 12.5px; margin-top: 2px; }
+.testkey-actions { flex: 0 0 auto; display: flex; flex-direction: column; gap: 8px; }
+@media (max-width: 860px) { .testkey { flex-direction: column; align-items: flex-start; } }
+
+/* ---------- Визуальный редактор расположения штампа ---------- */
+.dialog.wide { width: min(660px, 94vw); }
+.place-toolbar { display: flex; align-items: center; gap: 10px; margin: 10px 0 12px; flex-wrap: wrap; }
+.place-page { margin-left: 4px; }
+.place-canvas-wrap { display: flex; justify-content: center; background: var(--shade); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px; }
+#placeCanvas { touch-action: none; max-width: 100%; border-radius: var(--radius-sm); }
+.place-readout { text-align: center; margin-top: 10px; font-size: 12.5px; }

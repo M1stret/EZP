@@ -56,6 +56,46 @@ pub struct Config {
     pub stamp_font_size: u32,
     #[serde(default = "default_stamp_leading")]
     pub stamp_leading: u32,
+    // --- Новые возможности штампа (Rust-версия). В Python-версии эти ключи
+    //     игнорируются, поэтому config.json остаётся общим. ---
+    /// Дополнительный текст в штампе (1–3 строки через \n).
+    #[serde(default)]
+    pub stamp_extra: String,
+    /// Логотип PNG: рисуется одним цветом — цветом текста штампа.
+    #[serde(default)]
+    pub stamp_logo_path: String,
+    /// Высота логотипа в пунктах.
+    #[serde(default = "default_stamp_logo_height")]
+    pub stamp_logo_height: u32,
+    /// Страница штампа: 0 — первая, -1 — последняя, N — страница N.
+    #[serde(default)]
+    pub stamp_page: i32,
+    /// Увеличивать высоту штампа, если текст не помещается.
+    #[serde(default = "default_true")]
+    pub stamp_auto_height: bool,
+    /// Какие строки выводить (по умолчанию — как в Python-версии).
+    #[serde(default = "default_true")]
+    pub stamp_show_header: bool,
+    #[serde(default = "default_true")]
+    pub stamp_show_date: bool,
+    #[serde(default = "default_true")]
+    pub stamp_show_fingerprint: bool,
+    #[serde(default = "default_true")]
+    pub stamp_show_selfsigned: bool,
+    #[serde(default)]
+    pub stamp_show_title: bool,
+    #[serde(default)]
+    pub stamp_show_organization: bool,
+    #[serde(default)]
+    pub stamp_show_unit: bool,
+    #[serde(default)]
+    pub stamp_show_email: bool,
+    #[serde(default)]
+    pub stamp_show_city: bool,
+    #[serde(default)]
+    pub stamp_show_validity: bool,
+    #[serde(default)]
+    pub stamp_show_serial: bool,
 }
 
 fn default_country() -> String {
@@ -88,6 +128,9 @@ fn default_stamp_font_size() -> u32 {
 fn default_stamp_leading() -> u32 {
     10
 }
+fn default_stamp_logo_height() -> u32 {
+    32
+}
 
 impl Default for Config {
     fn default() -> Self {
@@ -116,6 +159,22 @@ impl Default for Config {
             stamp_color: default_stamp_color(),
             stamp_font_size: default_stamp_font_size(),
             stamp_leading: default_stamp_leading(),
+            stamp_extra: String::new(),
+            stamp_logo_path: String::new(),
+            stamp_logo_height: default_stamp_logo_height(),
+            stamp_page: 0,
+            stamp_auto_height: true,
+            stamp_show_header: true,
+            stamp_show_date: true,
+            stamp_show_fingerprint: true,
+            stamp_show_selfsigned: true,
+            stamp_show_title: false,
+            stamp_show_organization: false,
+            stamp_show_unit: false,
+            stamp_show_email: false,
+            stamp_show_city: false,
+            stamp_show_validity: false,
+            stamp_show_serial: false,
         }
     }
 }

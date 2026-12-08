@@ -150,6 +150,16 @@ function showPage(name) {
   if (name === 'settings') fillSettings();
 }
 document.querySelectorAll('.nav-item').forEach((b) => (b.onclick = () => showPage(b.dataset.page)));
+document.addEventListener('keydown', (ev) => {
+  if (!(ev.ctrlKey || ev.metaKey) || ev.key !== 'Enter') return;
+  if ($('page-sign').classList.contains('active')) {
+    if (state.signMode === 'pdf' && !$('btnSign').disabled) $('btnSign').click();
+    else if (state.signMode === 'file' && !$('btnSignFile').disabled) $('btnSignFile').click();
+  } else if ($('page-verify').classList.contains('active')) {
+    if (state.verifyMode === 'pdf' && !$('btnVerify').disabled) $('btnVerify').click();
+    else if (state.verifyMode === 'sig' && !$('btnVerifySig').disabled) $('btnVerifySig').click();
+  }
+});
 
 // ---------------------------------------------------------------------------
 // Drag & drop (окно принимает перетаскивание целиком)
@@ -454,6 +464,7 @@ function setupVerify() {
 async function refreshCert() {
   const st = await invoke('cert_status');
   $('certEmpty').classList.toggle('hidden', st.exists);
+  $('testKeyCard').classList.toggle('hidden', st.exists);
   $('certInfo').classList.toggle('hidden', !st.exists);
   $('genTitle').textContent = st.exists ? 'Пересоздать ключ (старый будет архивирован)' : 'Создать ключ и сертификат';
   const b = $('certBadge');
@@ -538,6 +549,24 @@ function setupJournal() {
 // ---------------------------------------------------------------------------
 // Настройки
 // ---------------------------------------------------------------------------
+function setSelectNumber(sel, value) {
+  const v = String(value ?? 0);
+  if (![...sel.options].some((o) => o.value === v)) {
+    const o = document.createElement('option');
+    o.value = v; o.textContent = 'Страница ' + v;
+    sel.appendChild(o);
+  }
+  sel.value = v;
+}
+function buildStampPageOptions() {
+  const sel = $('stampPageSelect');
+  sel.innerHTML = '<option value="0">Первая страница</option><option value="-1">Последняя страница</option>';
+  for (let i = 1; i <= 16; i++) {
+    const o = document.createElement('option');
+    o.value = String(i); o.textContent = 'Страница ' + i;
+    sel.appendChild(o);
+  }
+}
 function fillSettings() {
   const c = state.cfg; if (!c) return;
   const f = $('settingsForm');
@@ -545,6 +574,7 @@ function fillSettings() {
     const n = el.name;
     if (n.startsWith('stamp_box_')) { el.value = c.stamp_box[Number(n.slice(-1))]; return; }
     if (n === 'stamp_color_pick') { el.value = /^#[0-9a-f]{6}$/i.test(c.stamp_color) ? c.stamp_color : '#21305f'; return; }
+    if (n === 'stamp_page') { setSelectNumber(el, c.stamp_page); return; }
     if (el.type === 'checkbox') el.checked = !!c[n]; else el.value = c[n] ?? '';
   });
   drawStampPreview();
@@ -555,6 +585,7 @@ function readSettings() {
     const n = el.name;
     if (n === 'stamp_color_pick') return;
     if (n.startsWith('stamp_box_')) { c.stamp_box[Number(n.slice(-1))] = Number(el.value); return; }
+    if (n === 'stamp_page') { c.stamp_page = Number(el.value); return; }
     if (el.type === 'checkbox') c[n] = el.checked;
     else if (el.type === 'number') c[n] = Number(el.value);
     else c[n] = el.value;
@@ -563,47 +594,249 @@ function readSettings() {
 }
 function setupSettings() {
   $('settingsForm').addEventListener('submit', (ev) => ev.preventDefault()); // Enter в поле не перезагружает страницу
-  $('btnSaveSettings').onclick = async () => {
-    const c = readSettings();
-    try {
-      await invoke('save_config', { cfg: c }); state.cfg = c;
-      $('saveMsg').textContent = 'Настройки сохранены в config.json.';
-      toast('Настройки сохранены');
-    } catch (e) { $('saveMsg').textContent = String(e.message || e); toast(String(e.message || e), 'err', 7000); }
-  };
+  $('btnSaveSettings').onclick = saveSettings;
   $('btnReloadSettings').onclick = async () => { state.cfg = await invoke('load_config'); fillSettings(); $('saveMsg').textContent = ''; };
   $('btnOpenDataDir').onclick = () => invoke('open_folder', { path: state.info.data_dir });
-  $('btnPickFont').onclick = async () => { const p = await pickFile(FONT_FILTER, 'Выберите TTF/OTF с кириллицей'); if (p) { $('settingsForm').font_path.value = p; } };
+  $('btnPickFont').onclick = async () => { const p = await pickFile(FONT_FILTER, 'Выберите TTF/OTF с кириллицей'); if (p) { $('settingsForm').font_path.value = p; renderStampPreview(); } };
+  $('btnPickLogo').onclick = async () => { const p = await pickFile(LOGO_FILTER, 'Выберите PNG-логотип'); if (p) checkLogo(p); };
+  $('btnClearLogo').onclick = () => { $('settingsForm').stamp_logo_path.value = ''; $('logoMeta').textContent = ''; renderStampPreview(); };
+  $('btnPlace').onclick = openPlaceModal;
+  $('btnTrustInstall').onclick = async () => {
+    if (state.info && state.info.os === 'windows') {
+      busy('Устанавливаем сертификат (нужно подтверждение UAC)…');
+      try { $('trustMsg').textContent = await invoke('install_root_cert'); $('trustMsg').classList.remove('hidden'); toast('Сертификат установлен в доверенные'); }
+      catch (e) { $('trustMsg').textContent = String(e.message || e); $('trustMsg').classList.remove('hidden'); toast('Не установлено — см. подсказку', 'warn', 8000); }
+      finally { busyOff(); }
+    } else {
+      try { $('trustMsg').textContent = await invoke('install_root_cert'); $('trustMsg').classList.remove('hidden'); }
+      catch (e) { $('trustMsg').textContent = String(e.message || e); $('trustMsg').classList.remove('hidden'); }
+    }
+  };
+  $('btnExportCert').onclick = async () => {
+    const p = await pickSave('ezp-certificate.pem', [{ name: 'Сертификат (PEM)', extensions: ['pem', 'crt', 'cer'] }], 'Экспортировать публичный сертификат');
+    if (!p) return;
+    try { await invoke('export_cert', { dest: p }); toast('Сертификат сохранён: ' + baseName(p)); } catch (e) { toast(String(e.message || e), 'err'); }
+  };
   $('settingsForm').querySelectorAll('[name]').forEach((el) => (el.oninput = drawStampPreview));
   $('settingsForm').stamp_color_pick.oninput = () => { $('settingsForm').stamp_color.value = $('settingsForm').stamp_color_pick.value; drawStampPreview(); };
   $('settingsForm').stamp_color.oninput = () => { const v = $('settingsForm').stamp_color.value; if (/^#[0-9a-f]{6}$/i.test(v)) $('settingsForm').stamp_color_pick.value = v; drawStampPreview(); };
 }
-// Пример штампа: пропорции stamp_box, цвет, размер шрифта, QR слева.
+// Предпросмотр настоящего штампа (тем же кодом, что и при подписании).
+let _previewTimer = null;
+let _previewSeq = 0;
 function drawStampPreview() {
-  const f = $('settingsForm'); const cv = $('stampCanvas'); const ctx = cv.getContext('2d');
-  const [x, y, w, h] = [0, 1, 2, 3].map((i) => Number(f['stamp_box_' + i].value) || 100);
-  const color = /^#[0-9a-f]{6}$/i.test(f.stamp_color.value) ? f.stamp_color.value : '#21305f';
-  const fs = Number(f.stamp_font_size.value) || 8, leading = Number(f.stamp_leading.value) || fs + 2;
-  const k = cv.width / Math.max(w, 1); cv.height = Math.round(h * k);
-  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, cv.width, cv.height);
-  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height);
-  ctx.strokeStyle = color; ctx.lineWidth = k; ctx.strokeRect(k / 2, k / 2, cv.width - k, cv.height - k);
-  let textX = 9 * k;
-  const url = f.verify_url.value.trim();
-  if (url) {
-    const side = (h - 12) * k; const ox = 9 * k, oy = 6 * k; const n = 21, m = side / n;
-    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
-      const finder = (i < 7 && j < 7) || (i >= n - 7 && j < 7) || (i < 7 && j >= n - 7);
-      const on = finder ? !((i === 1 || i === 5 || j === 1 || j === 5) && i < 7 && j < 7 && !(i === 2 || i === 3 || i === 4 || j === 2 || j === 3 || j === 4)) || (i >= 2 && i <= 4 && j >= 2 && j <= 4) : ((i * 7 + j * 13 + i * j) % 5 < 2);
-      ctx.fillStyle = on ? '#000' : '#fff'; ctx.fillRect(ox + j * m, oy + i * m, m, m);
-    }
-    textX = ox + side + 6 * k;
+  clearTimeout(_previewTimer);
+  _previewTimer = setTimeout(renderStampPreview, 220);
+}
+async function renderStampPreview() {
+  const img = $('stampPreviewImg'); if (!img) return;
+  const seq = ++_previewSeq;
+  try {
+    const cfg = readSettings();
+    const pv = await invoke('stamp_preview', { cfg });
+    if (seq !== _previewSeq) return;
+    img.src = pv.png;
+    img.style.aspectRatio = `${pv.width_pt} / ${pv.height_pt}`;
+    $('stampPreviewMeta').textContent = `${pv.width_pt.toFixed(0)} × ${pv.height_pt.toFixed(0)} pt · ${pv.lines.length} строк текста`;
+  } catch (e) {
+    if (seq !== _previewSeq) return;
+    $('stampPreviewMeta').textContent = 'Предпросмотр недоступен: ' + String(e.message || e);
   }
-  const fp = 'ABCD EFGH 1234 5678 9ABC DEF0 1122 3344'.split(' ');
-  const lines = [f.stamp_header.value || 'Документ подписан электронной подписью', state.cfg?.common_name || 'Иванов Иван Иванович', '08.12.2026 10:00 UTC', 'Сертификат (SHA-256):', fp.slice(0, 4).join(' ') + ' ' + fp.slice(4, 8).join(' '), fp.slice(8).join(' '), 'Самоподписанный сертификат'];
-  ctx.fillStyle = color; ctx.font = `${fs * k}px "Segoe UI", Arial, sans-serif`; ctx.textBaseline = 'top';
-  let yy = 5 * k;
-  for (const ln of lines) { ctx.fillText(ln, textX, yy, cv.width - textX - 5 * k); yy += leading * k; }
+}
+
+async function saveSettings() {
+  const c = readSettings();
+  try {
+    await invoke('save_config', { cfg: c }); state.cfg = c;
+    $('saveMsg').textContent = 'Настройки сохранены в config.json.';
+    toast('Настройки сохранены');
+    return true;
+  } catch (e) { $('saveMsg').textContent = String(e.message || e); toast(String(e.message || e), 'err', 7000); return false; }
+}
+
+const LOGO_FILTER = [{ name: 'PNG-изображения', extensions: ['png'] }];
+function checkLogo(p) {
+  $('settingsForm').stamp_logo_path.value = p;
+  $('logoMeta').textContent = 'Загружен: ' + baseName(p);
+  renderStampPreview();
+  toast('Логотип выбран — см. предпросмотр');
+}
+
+// ---------------------------------------------------------------------------
+// Визуальный редактор расположения штампа
+// ---------------------------------------------------------------------------
+const place = { pdfPath: null, info: null, box: [40, 56, 244, 140], img: null, imgAspect: 140 / 244, drag: null };
+
+async function openPlaceModal() {
+  place.pdfPath = state.signPath || state.verifyPath || null;
+  const f = $('settingsForm');
+  place.box = [0, 1, 2, 3].map((i) => Number(f['stamp_box_' + i].value) || 0);
+  if (!(place.box[2] > 0)) place.box[2] = 244;
+  if (!(place.box[3] > 0)) place.box[3] = 140;
+  place.drag = null;
+  $('placeModal').classList.remove('hidden');
+  await refreshPlaceInfo();
+}
+
+async function refreshPlaceInfo(page) {
+  const sel = $('placePage');
+  if (place.pdfPath) {
+    const reqPage = page ?? (Number($('settingsForm').stamp_page.value) || 0);
+    try {
+      const info = await invoke('pdf_page_info', { path: place.pdfPath, page: reqPage });
+      place.info = info;
+      $('placePdfName').textContent = baseName(place.pdfPath);
+      sel.disabled = false;
+      sel.innerHTML = '';
+      for (let i = 1; i <= info.total_pages; i++) {
+        const o = document.createElement('option');
+        o.value = String(i); o.textContent = String(i) + ' / ' + info.total_pages;
+        sel.appendChild(o);
+      }
+      sel.value = String(info.page);
+    } catch (e) {
+      place.pdfPath = null;
+      toast('PDF не прочитан: ' + String(e.message || e), 'err', 7000);
+      return refreshPlaceInfo(page);
+    }
+  } else {
+    place.info = { width: 595.28, height: 841.89, total_pages: 1, page: 1 };
+    $('placePdfName').textContent = 'A4 · PDF не выбран';
+    sel.disabled = true; sel.innerHTML = '<option value="1">1 / 1</option>'; sel.value = '1';
+  }
+  await loadStampImage();
+  drawPlaceCanvas();
+}
+
+async function loadStampImage() {
+  place.img = null;
+  try {
+    const pv = await invoke('stamp_preview', { cfg: readSettings() });
+    await new Promise((res) => {
+      const im = new Image();
+      im.onload = () => { place.img = im; place.imgAspect = pv.height_pt / pv.width_pt; res(); };
+      im.onerror = () => res();
+      im.src = pv.png;
+    });
+  } catch { /* предпросмотр недоступен — рисуем заглушку */ }
+}
+
+// Координаты: конфиг хранит Y от нижнего края (PDF), холст рисует от верхнего.
+function placeScale() {
+  const cw = 520, ch = 600;
+  const s = Math.min(cw / place.info.width, ch / place.info.height);
+  const w = Math.round(place.info.width * s), h = Math.round(place.info.height * s);
+  return { s, w, h, ox: Math.round((cw - w) / 2), oy: Math.round((ch - h) / 2), cw, ch };
+}
+const boxToTop = (box, pageH) => pageH - box[1] - box[3];
+
+function drawPlaceCanvas() {
+  const cv = $('placeCanvas'); const ctx = cv.getContext('2d');
+  const { s, w, h, ox, oy, cw, ch } = placeScale();
+  cv.width = cw; cv.height = ch;
+  ctx.fillStyle = '#e9eaee'; ctx.fillRect(0, 0, cw, ch);
+  ctx.save(); ctx.shadowColor = 'rgba(0,0,0,.25)'; ctx.shadowBlur = 14; ctx.shadowOffsetY = 3;
+  ctx.fillStyle = '#ffffff'; ctx.fillRect(ox, oy, w, h); ctx.restore();
+  ctx.strokeStyle = 'rgba(0,0,0,.12)'; ctx.lineWidth = 1; ctx.strokeRect(ox + .5, oy + .5, w - 1, h - 1);
+
+  const bw = place.box[2];
+  const yTop = boxToTop(place.box, place.info.height);
+  const imgH = bw * place.imgAspect; // реальная высота штампа (при auto_height больше box[3])
+  const effH = place.img ? imgH : place.box[3];
+  const rx = ox + place.box[0] * s, ry = oy + yTop * s, rw = bw * s;
+  if (place.img) ctx.drawImage(place.img, rx, ry, rw, imgH * s);
+  else { ctx.fillStyle = '#21305F'; ctx.fillRect(rx, ry, rw, Math.max(effH * s, 8)); }
+  ctx.setLineDash([5, 4]); ctx.strokeStyle = '#21305F'; ctx.lineWidth = 1.5;
+  ctx.strokeRect(rx, ry, rw, effH * s); ctx.setLineDash([]);
+  const m = 6;
+  ctx.fillStyle = '#21305F';
+  ctx.fillRect(rx + rw - m, ry + effH * s - m, m * 2, m * 2);
+  const grows = place.img && imgH - place.box[3] > 1;
+  $('placeReadout').textContent =
+    `X ${place.box[0].toFixed(0)} pt · Y ${place.box[1].toFixed(0)} pt от нижнего края · Ш ${bw.toFixed(0)} pt · В ${place.box[3].toFixed(0)} pt` +
+    (grows ? ' · штамп выше поля (высота подстраивается под текст)' : '');
+}
+
+function placeEventPt(ev) {
+  const cv = $('placeCanvas'); const r = cv.getBoundingClientRect();
+  const { s, ox, oy } = placeScale();
+  const kx = cv.width / r.width, ky = cv.height / r.height; // холст мог быть сжат CSS
+  return { x: ((ev.clientX - r.left) * kx - ox) / s, yTop: ((ev.clientY - r.top) * ky - oy) / s };
+}
+function effStampH() { return place.img ? place.box[2] * place.imgAspect : place.box[3]; }
+function placeHit(ev) {
+  const p = placeEventPt(ev); const pageH = place.info.height;
+  const yTop = boxToTop(place.box, pageH), hEff = effStampH();
+  const m = 14 / placeScale().s;
+  if (Math.abs(p.x - (place.box[0] + place.box[2])) < m && Math.abs(p.yTop - (yTop + hEff)) < m) return 'resize';
+  if (p.x >= place.box[0] && p.x <= place.box[0] + place.box[2] && p.yTop >= yTop && p.yTop <= yTop + hEff) return 'move';
+  return null;
+}
+function placeClamp() {
+  const pageW = place.info.width, pageH = place.info.height;
+  place.box[2] = Math.min(Math.max(place.box[2], 60), pageW);
+  place.box[3] = Math.min(Math.max(place.box[3], 20), pageH);
+  place.box[0] = Math.min(Math.max(place.box[0], 0), pageW - place.box[2]);
+  place.box[1] = Math.min(Math.max(place.box[1], 0), pageH - place.box[3]);
+}
+function setupPlaceModal() {
+  $('placePickPdf').onclick = async () => { const p = await pickFile(PDF_FILTER, 'Выберите PDF для точного предпросмотра'); if (p) { place.pdfPath = p; await refreshPlaceInfo(); } };
+  $('placePage').onchange = (ev) => refreshPlaceInfo(Number(ev.target.value));
+  $('placeCancel').onclick = () => $('placeModal').classList.add('hidden');
+  $('placeDefault').onclick = () => { place.box = [40, 56, 244, 140]; placeClamp(); drawPlaceCanvas(); };
+  $('placeApply').onclick = async () => {
+    placeClamp();
+    const f = $('settingsForm');
+    for (let i = 0; i < 4; i++) f['stamp_box_' + i].value = Math.round(place.box[i] * 10) / 10;
+    $('placeModal').classList.add('hidden');
+    if (await saveSettings()) drawStampPreview();
+  };
+  const cv = $('placeCanvas');
+  cv.addEventListener('pointerdown', (ev) => {
+    const hit = placeHit(ev);
+    if (!hit) return;
+    cv.setPointerCapture(ev.pointerId);
+    const p = placeEventPt(ev); const pageH = place.info.height;
+    place.drag = { mode: hit, dx: p.x - place.box[0], dyTop: p.yTop - boxToTop(place.box, pageH),
+      startW: place.box[2], startH: place.box[3], startX: p.x, startYTop: p.yTop, startTop: boxToTop(place.box, pageH) };
+  });
+  cv.addEventListener('pointermove', (ev) => {
+    if (!place.drag) { cv.style.cursor = placeHit(ev) === 'resize' ? 'nwse-resize' : (placeHit(ev) === 'move' ? 'move' : 'default'); return; }
+    const p = placeEventPt(ev); const pageH = place.info.height;
+    if (place.drag.mode === 'move') {
+      place.box[0] = p.x - place.drag.dx;
+      const newYTop = p.yTop - place.drag.dyTop;
+      place.box[1] = pageH - newYTop - place.box[3];
+    } else {
+      place.box[2] = place.drag.startW + (p.x - place.drag.startX);
+      place.box[3] = p.yTop - place.drag.startTop;
+      place.box[1] = pageH - place.drag.startTop - place.box[3];
+    }
+    placeClamp();
+    drawPlaceCanvas();
+  });
+  const endDrag = () => { place.drag = null; };
+  cv.addEventListener('pointerup', endDrag);
+  cv.addEventListener('pointercancel', endDrag);
+}
+
+// ---------------------------------------------------------------------------
+// Тестовый ключ на странице подписания
+// ---------------------------------------------------------------------------
+async function setupTestKeyCta() {
+  $('btnMakeTestKey').onclick = async () => {
+    busy('Создаём тестовый ключ (RSA-3072)…');
+    try {
+      await invoke('generate_test_cert');
+      toast('Тестовый ключ создан и разблокирован — можно подписывать');
+      await refreshCert(); await updateSecretState(); await refreshTestKeyCta();
+    } catch (e) { toast(String(e.message || e), 'err', 8000); } finally { busyOff(); }
+  };
+  $('btnGoCert').onclick = () => showPage('cert');
+  refreshTestKeyCta();
+}
+async function refreshTestKeyCta() {
+  try { const st = await invoke('cert_status'); $('testKeyCard').classList.toggle('hidden', st.exists); } catch { /* ok */ }
 }
 
 // ---------------------------------------------------------------------------
@@ -619,8 +852,10 @@ function drawStampPreview() {
     $('setTrustDir').textContent = state.info.trust_dir;
     $('setPageLocked').textContent = state.info.page_locked ? 'Страницы памяти с паролем заблокированы (mlock/VirtualLock)' : 'Обычная память';
   } catch (e) { console.error(e); }
+  if (state.info && state.info.os && state.info.os !== 'windows') $('btnTrustInstall').textContent = 'Показать инструкцию по установке';
+  buildStampPageOptions();
   state.cfg = await invoke('load_config');
-  setupSign(); setupBatch(); setupVerify(); setupCert(); setupJournal(); setupSettings();
+  setupSign(); setupBatch(); setupVerify(); setupCert(); setupJournal(); setupSettings(); setupPlaceModal(); setupTestKeyCta();
   await setupDnD();
   fillSettings(); updateSecretState(); refreshCert(); refreshJournal();
   setInterval(updateSecretState, 1000);

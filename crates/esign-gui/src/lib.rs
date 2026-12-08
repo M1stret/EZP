@@ -5,6 +5,8 @@
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use base64::Engine as _;
+
 use esign_core::audit::Audit;
 use esign_core::config::Config;
 use esign_core::secret::SecretHolder;
@@ -171,11 +173,11 @@ fn validate_config(cfg: &Config) -> Result<(), String> {
     if cfg.valid_days == 0 || cfg.valid_days > 3650 {
         return Err("valid_days должен быть от 1 до 3650.".into());
     }
-    if ![4, 5, 6, 7, 8].contains(&cfg.stamp_box.len()) && cfg.stamp_box.len() != 4 {
-        return Err("stamp_box — четыре числа [x, y, w, h].".into());
+    if cfg.stamp_box[0] < 0 || cfg.stamp_box[1] < 0 {
+        return Err("stamp_box: X и Y не могут быть отрицательными.".into());
     }
-    if cfg.stamp_box.iter().any(|v| *v <= 0) {
-        return Err("stamp_box: все значения должны быть > 0.".into());
+    if cfg.stamp_box[2] <= 0 || cfg.stamp_box[3] <= 0 {
+        return Err("stamp_box: ширина и высота должны быть больше 0.".into());
     }
     if cfg.stamp_font_size == 0 || cfg.stamp_font_size > 48 {
         return Err("stamp_font_size должен быть 1–48.".into());
@@ -416,6 +418,155 @@ fn scan_pdf(path: String) -> Result<Vec<String>, String> {
 }
 
 // --------------------------------------------------------------------------
+// Штамп: предпросмотр, страница, сертификат для доверия
+// --------------------------------------------------------------------------
+
+#[derive(Serialize)]
+pub struct StampPreview {
+    /// data:image/png;base64,…
+    pub png: String,
+    pub width_pt: f32,
+    pub height_pt: f32,
+    pub lines: Vec<String>,
+}
+
+/// Штамп именно так, как он будет вставлен в PDF: PNG + размер в пунктах.
+/// `cfg` — если передан, предпросмотр по этим (возможно, несохранённым)
+/// настройкам; иначе — по сохранённым в config.json.
+#[tauri::command]
+fn stamp_preview(state: State<'_, AppState>, cfg: Option<Config>) -> Result<StampPreview, String> {
+    let cfg = match cfg {
+        Some(c) => c,
+        None => state.cfg.lock().unwrap().clone(),
+    };
+    let fp = esign_core::trust::own_fingerprint(&cfg).unwrap_or_default();
+    let grouped = esign_core::config::fp_grouped(&fp);
+    let lines = esign_pdf::stamp::compose_lines(&cfg, &grouped);
+    let (png, w, h) = esign_pdf::stamp::render_for_config(&cfg)?;
+    let b64 = base64::engine::general_purpose::STANDARD.encode(&png);
+    Ok(StampPreview {
+        png: format!("data:image/png;base64,{b64}"),
+        width_pt: w,
+        height_pt: h,
+        lines,
+    })
+}
+
+#[derive(Serialize)]
+pub struct PageInfo {
+    pub width: f64,
+    pub height: f64,
+    pub total_pages: usize,
+    pub page: usize,
+}
+
+/// Размер страницы в пунктах — для визуального редактора расположения штампа.
+/// `page`: 0 — первая, -1 — последняя, N — страница N (как `stamp_page`).
+#[tauri::command]
+fn pdf_page_info(path: String, page: i32) -> Result<PageInfo, String> {
+    let p = std::path::PathBuf::from(&path);
+    // Сначала узнаём число страниц (page_info тоже читает файл, так что
+    // лишнего парсинга почти нет).
+    let (w0, h0, total) = esign_pdf::page_info(&p, 1)?;
+    let _ = (w0, h0);
+    let resolved = esign_pdf::stamp::page_number(&{
+        let mut c = Config::default();
+        c.stamp_page = page;
+        c
+    }, total)?;
+    let (w, h, _) = esign_pdf::page_info(&p, resolved)?;
+    Ok(PageInfo { width: w, height: h, total_pages: total, page: resolved })
+}
+
+/// Скопировать публичный сертификат (cert.pem) — для установки в хранилище
+/// доверия на других машинах или в просмотрщиках.
+#[tauri::command]
+fn export_cert(state: State<'_, AppState>, dest: String) -> Result<String, String> {
+    let cfg = state.cfg.lock().unwrap().clone();
+    let src = cfg.cert_path();
+    if !src.exists() {
+        return Err("сертификат не найден — сначала создайте ключ (раздел «Сертификат»)".into());
+    }
+    let dst = std::path::PathBuf::from(&dest);
+    if let Some(parent) = dst.parent() {
+        std::fs::create_dir_all(parent).map_err(err)?;
+    }
+    std::fs::copy(&src, &dst).map_err(err)?;
+    Ok(dst.to_string_lossy().into_owned())
+}
+
+/// Добавить сертификат в хранилище доверенных корневых центров Windows,
+/// чтобы просмотрщики (FineReader, Acrobat, браузеры) не ругались
+/// «подпись недействительна» / «неизвестный издатель» для самоподписанного
+/// ключа. На остальных ОС возвращается инструкция.
+#[tauri::command]
+fn install_root_cert(state: State<'_, AppState>) -> Result<String, String> {
+    let cfg = state.cfg.lock().unwrap().clone();
+    let cert = cfg.cert_path();
+    if !cert.exists() {
+        return Err("сертификат не найден — сначала создайте ключ (раздел «Сертификат»)".into());
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let quoted = cert.display().to_string().replace('\'', "''");
+        let script = format!(
+            "$p = Start-Process -FilePath certutil.exe -ArgumentList @('-addstore','-f','Root','{quoted}') -Verb RunAs -Wait -PassThru; exit $p.ExitCode"
+        );
+        let status = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &script])
+            .status()
+            .map_err(|e| format!("не удалось запустить certutil: {e}"))?;
+        if status.success() {
+            Ok("Сертификат установлен в доверенные корневые центры Windows. Просмотрщики перестанут ругаться на «неизвестного издателя» (может понадобиться перезапуск программы).".into())
+        } else {
+            Err("Windows не разрешила установку (отменено в UAC?) либо нет прав администратора.\n\nВручную: дважды щёлкните cert.pem → «Установить сертификат…» → «Локальный компьютер» → «Доверенные корневые центры сертификации» → Готово.".into())
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        #[cfg(target_os = "macos")]
+        {
+            Ok(format!(
+                "Вручную (нужен пароль администратора):\nsudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain \"{}\"",
+                cert.display()
+            ))
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            Ok(format!(
+                "Вручную:\n  sudo cp \"{}\" /usr/local/share/ca-certificates/ezp.crt\n  sudo update-ca-certificates\n\nВажно: просмотрщики PDF (LibreOffice, Okular, Acrobat) часто используют собственное хранилище — в них сертификат нужно добавить в настройках доверия подписей. Acrobat: Правка → Установки → Подписи → Удостоверения → Импорт.",
+                cert.display()
+            ))
+        }
+    }
+}
+
+/// Одно нажатие — тестовый ключ без пароля (самоподписанный сертификат,
+/// CN «Тестовый ключ», если ФИО не заполнено). Ключ сразу разблокируется.
+/// Годится для пробы; для реальных документов задайте свои данные в «Сертификате».
+#[tauri::command]
+async fn generate_test_cert(state: State<'_, AppState>) -> Result<esign_core::certgen::CertInfo, String> {
+    let mut cfg = state.cfg.lock().unwrap().clone();
+    if cfg.common_name.trim().is_empty() {
+        cfg.common_name = "Тестовый ключ".to_string();
+    }
+    let info = tauri::async_runtime::spawn_blocking(move || {
+        esign_core::certgen::generate_certificate(&cfg, None)
+    })
+    .await
+    .map_err(err)?
+    .map_err(err)?;
+    {
+        let mut pw = state.pw.lock().unwrap();
+        pw.fails = 0;
+        pw.locked_until = None;
+        pw.expires_at = Some(Instant::now() + PASSWORD_TTL);
+        state.holder.lock().unwrap().set("");
+    }
+    Ok(info)
+}
+
+// --------------------------------------------------------------------------
 // Журнал
 // --------------------------------------------------------------------------
 
@@ -452,6 +603,7 @@ fn export_csv(path: String) -> Result<String, String> {
 #[derive(Serialize)]
 pub struct AppInfo {
     pub version: String,
+    pub os: String,
     pub data_dir: String,
     pub config_path: String,
     pub cert_path: String,
@@ -466,6 +618,7 @@ fn app_info(state: State<'_, AppState>) -> AppInfo {
     let cfg = state.cfg.lock().unwrap().clone();
     AppInfo {
         version: env!("CARGO_PKG_VERSION").to_string(),
+        os: std::env::consts::OS.to_string(),
         data_dir: Config::data_dir().to_string_lossy().into_owned(),
         config_path: Config::config_path().to_string_lossy().into_owned(),
         cert_path: cfg.cert_path().to_string_lossy().into_owned(),
@@ -550,6 +703,11 @@ pub fn run() {
             save_config,
             cert_status,
             generate_cert,
+            generate_test_cert,
+            stamp_preview,
+            pdf_page_info,
+            export_cert,
+            install_root_cert,
             sign_pdf,
             sign_batch,
             sign_file,

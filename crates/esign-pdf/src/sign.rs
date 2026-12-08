@@ -7,7 +7,6 @@
 
 use std::path::{Path, PathBuf};
 
-use chrono::Utc;
 use esign_core::config::{self, Config};
 use pdf_signer::{Appearance, PadesLevel, SignOptions};
 
@@ -60,18 +59,10 @@ pub fn sign_one(
         (PadesLevel::Bb, "B-B")
     };
 
-    // Отпечаток для штампа и QR.
-    let fp = fingerprint_for_stamp(cfg);
-    let fp_groups: Vec<String> = fp
-        .as_bytes()
-        .chunks(4)
-        .map(|c| String::from_utf8_lossy(c).into_owned())
-        .collect();
-
     let appearance = if invisible {
         None
     } else {
-        Some(build_appearance(cfg, &fp, &fp_groups)?)
+        Some(build_appearance(cfg, src)?)
     };
 
     let opts = SignOptions {
@@ -115,40 +106,31 @@ pub fn sign_one(
     })
 }
 
-/// Штамп — точная копия Python-версии: заголовок, подписант, дата/время,
-/// «Сертификат (SHA-256):» + отпечаток двумя строками по 8 групп,
-/// «Самоподписанный сертификат». Рисуется в PNG (см. stamp.rs):
-/// кириллица, QR слева (если задан verify_url), рамка и цвет из конфига.
-fn build_appearance(cfg: &Config, fp: &str, fp_groups: &[String]) -> Result<Appearance> {
-    let now = Utc::now().format("%d.%m.%Y %H:%M UTC");
-    let header = if cfg.stamp_header.is_empty() {
-        "Документ подписан электронной подписью"
-    } else {
-        &cfg.stamp_header
-    };
-    let groups: Vec<String> = (0..16)
-        .map(|i| fp_groups.get(i).cloned().unwrap_or_else(|| "    ".to_string()))
-        .collect();
-    let text = format!(
-        "{header}\n{}\n{now}\nСертификат (SHA-256):\n{}\n{}\nСамоподписанный сертификат",
-        cfg.common_name,
-        groups[..8].join(" "),
-        groups[8..].join(" "),
-    );
-
-    let [x, y, w, h] = cfg.stamp_box;
-    let qr_url = if !cfg.verify_url.is_empty() && !fp.is_empty() {
-        Some(format!("{}#{}", cfg.verify_url.trim_end_matches('/'), fp))
-    } else {
-        None
-    };
-    let png = crate::stamp::render_stamp(cfg, &text, w as f32, h as f32, qr_url.as_deref())
-        .map_err(PdfError::Sign)?;
-
+/// Видимый штамп: PNG из `stamp::render_for_config` (текст по настройкам,
+/// QR, логотип), страница из `stamp_page`, позиция — `stamp_box`; если штамп
+/// с выросшей высотой вылезает за край страницы, он сдвигается внутрь.
+fn build_appearance(cfg: &Config, src: &Path) -> Result<Appearance> {
+    let (png, w, h) = crate::stamp::render_for_config(cfg).map_err(PdfError::Sign)?;
+    let total_pages = std::fs::read(src)
+        .ok()
+        .and_then(|b| lopdf::Document::load_mem(&b).ok())
+        .map(|d| d.get_pages().len())
+        .unwrap_or(1)
+        .max(1);
+    let page = crate::stamp::page_number(cfg, total_pages).map_err(PdfError::Sign)?;
+    let (mut x, mut y) = (cfg.stamp_box[0].max(0) as f64, cfg.stamp_box[1].max(0) as f64);
+    if let Some((pw, ph)) = page_size(src, page) {
+        if x + w as f64 > pw {
+            x = (pw - w as f64).max(0.0);
+        }
+        if y + h as f64 > ph {
+            y = (ph - h as f64).max(0.0);
+        }
+    }
     Ok(Appearance {
-        page: 1,
-        x: x as f64,
-        y: y as f64,
+        page,
+        x,
+        y,
         width: w as f64,
         height: h as f64,
         font_size: cfg.stamp_font_size as f64,
@@ -160,7 +142,40 @@ fn build_appearance(cfg: &Config, fp: &str, fp_groups: &[String]) -> Result<Appe
     })
 }
 
-/// Отпечаток вашего сертификата для штампа (пусто, если сертификата нет).
-pub(crate) fn fingerprint_for_stamp(cfg: &Config) -> String {
-    esign_core::trust::own_fingerprint(cfg).unwrap_or_default()
+/// Ширина и высота страницы (pt), число страниц — для визуального редактора.
+pub fn page_info(src: &Path, page_no: usize) -> std::result::Result<(f64, f64, usize), String> {
+    let bytes = std::fs::read(src).map_err(|e| format!("не открыть {}: {e}", src.display()))?;
+    let doc = lopdf::Document::load_mem(&bytes).map_err(|e| format!("это не читаемый PDF: {e}"))?;
+    let pages = doc.get_pages();
+    let total = pages.len().max(1);
+    let n = page_no.clamp(1, total);
+    let (w, h) = page_size(src, n).ok_or_else(|| "не удалось определить размер страницы (MediaBox)".to_string())?;
+    Ok((w, h, total))
+}
+
+/// Ширина и высота страницы (pt) из `/MediaBox` — чтобы штамп не вышел за край.
+fn page_size(src: &Path, page_no: usize) -> Option<(f64, f64)> {
+    let bytes = std::fs::read(src).ok()?;
+    let doc = lopdf::Document::load_mem(&bytes).ok()?;
+    let pages = doc.get_pages();
+    let (_, page_id) = pages.iter().find(|(n, _)| **n == page_no as u32)?;
+    let page = doc.get_dictionary(*page_id).ok()?;
+    let parent = page.get(b"Parent").ok().and_then(|o| o.as_reference().ok());
+    let dict: &lopdf::Dictionary = match page.get(b"MediaBox") {
+        Ok(_) => page,
+        Err(_) => parent.and_then(|p| doc.get_dictionary(p).ok())?,
+    };
+    let arr = dict.get(b"MediaBox").ok()?.as_array().ok()?;
+    let nums: Vec<f64> = arr
+        .iter()
+        .take(4)
+        .map(|o| {
+            o.as_f32().ok().map(f64::from).or_else(|| o.as_i64().ok().map(|v| v as f64)).unwrap_or(0.0)
+        })
+        .collect();
+    if nums.len() == 4 {
+        Some(((nums[2] - nums[0]).abs(), (nums[3] - nums[1]).abs()))
+    } else {
+        None
+    }
 }

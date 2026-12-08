@@ -27,5 +27,21 @@
   "stamp_header": "Документ подписан электронной подписью",
   "stamp_color": "#21305F",
   "stamp_font_size": 8,
-  "stamp_leading": 10
+  "stamp_leading": 10,
+  "stamp_extra": "",
+  "stamp_logo_path": "",
+  "stamp_logo_height": 32,
+  "stamp_page": 0,
+  "stamp_auto_height": true,
+  "stamp_show_header": true,
+  "stamp_show_date": true,
+  "stamp_show_fingerprint": true,
+  "stamp_show_selfsigned": true,
+  "stamp_show_title": false,
+  "stamp_show_organization": false,
+  "stamp_show_unit": false,
+  "stamp_show_email": false,
+  "stamp_show_city": false,
+  "stamp_show_validity": false,
+  "stamp_show_serial": false
 }

@@ -24,16 +24,18 @@ const state = {
 // ---------------------------------------------------------------------------
 // Утилиты
 // ---------------------------------------------------------------------------
+function icon(name) { return `<svg class="icon"><use href="#i-${name}"/></svg>`; }
 function baseName(p) { if (!p) return '—'; const parts = String(p).split(/[\\/]/); return parts[parts.length - 1] || p; }
 function dirName(p) { if (!p) return ''; const s = String(p); const i = Math.max(s.lastIndexOf('/'), s.lastIndexOf('\\')); return i >= 0 ? s.slice(0, i) : s; }
 function fmtSize(n) { if (n == null) return ''; if (n < 1024) return n + ' Б'; if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' КБ'; return (n / 1024 / 1024).toFixed(2) + ' МБ'; }
 function fmtMmss(sec) { const m = Math.floor(sec / 60), s = sec % 60; return `${m}:${String(s).padStart(2, '0')}`; }
 function groupFp(fp) { return String(fp || '').replace(/(.{4})/g, '$1 ').trim(); }
+function escapeHtml(s) { return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
 
 function toast(msg, kind = 'ok', ms = 4200) {
   const el = document.createElement('div');
   el.className = 'toast' + (kind === 'ok' ? '' : ' ' + kind);
-  el.textContent = msg;
+  el.innerHTML = icon(kind === 'ok' ? 'check' : kind === 'warn' ? 'alert' : 'alert') + `<span>${escapeHtml(msg)}</span>`;
   $('toasts').appendChild(el);
   setTimeout(() => { el.style.opacity = '0'; el.style.transition = 'opacity .3s'; setTimeout(() => el.remove(), 320); }, ms);
 }
@@ -66,6 +68,11 @@ async function pickSave(defaultPath, filters, title) {
 
 async function fileMeta(path) {
   try { return await invoke('file_meta', { path }); } catch { return null; }
+}
+async function describe(path) {
+  const m = await fileMeta(path);
+  if (!m) return path;
+  return `${fmtSize(m.size)} · ${m.modified ? 'изменён ' + m.modified : ''} · ${dirName(path)}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -105,18 +112,27 @@ async function ensurePassword() {
 async function updateSecretState() {
   let st;
   try { st = await invoke('secret_state'); } catch { return; }
-  const pill = $('ttlPill'), dot = $('lockDot'), txt = $('lockText'), btn = $('lockBtn');
-  pill.className = 'pill'; dot.className = 'dot';
+  const pill = $('ttlPill'), box = $('lockCard'), txt = $('lockText'), sub = $('lockSub'), btn = $('lockBtn'), ic = $('lockIcon');
+  box.className = 'keybox';
   if (st.set) {
-    pill.classList.add('on'); pill.textContent = `🔓 ключ разблокирован · ${fmtMmss(st.ttl_left)}`;
-    dot.classList.add('on'); txt.textContent = `Разблокировано · ${fmtMmss(st.ttl_left)}`; btn.textContent = 'Заблокировать';
+    box.classList.add('unlocked');
+    pill.className = 'pill success'; pill.innerHTML = icon('unlock') + `Ключ разблокирован · ${fmtMmss(st.ttl_left)}`;
+    ic.innerHTML = '<use href="#i-unlock"/>';
+    txt.textContent = 'Ключ разблокирован'; sub.textContent = `Действует ещё ${fmtMmss(st.ttl_left)}`;
+    btn.textContent = 'Заблокировать';
     btn.onclick = async () => { await invoke('lock'); updateSecretState(); };
   } else if (st.locked_for > 0) {
-    pill.classList.add('lock'); pill.textContent = `⏳ блокировка ${st.locked_for} с`;
-    dot.classList.add('off'); txt.textContent = `Заблокировано на ${st.locked_for} с`; btn.textContent = 'Ждите…'; btn.onclick = null;
+    box.classList.add('locked');
+    pill.className = 'pill warning'; pill.innerHTML = icon('clock') + `Блокировка на ${st.locked_for} с`;
+    ic.innerHTML = '<use href="#i-lock"/>';
+    txt.textContent = 'Слишком много попыток'; sub.textContent = `Повторно через ${st.locked_for} с`;
+    btn.textContent = 'Ждите…'; btn.onclick = null;
   } else {
-    pill.classList.add('off'); pill.textContent = '🔒 ключ не разблокирован';
-    dot.classList.add('off'); txt.textContent = 'Заблокировано'; btn.textContent = 'Ввести пароль';
+    box.classList.add('locked');
+    pill.className = 'pill'; pill.innerHTML = icon('lock') + 'Ключ не разблокирован';
+    ic.innerHTML = '<use href="#i-lock"/>';
+    txt.textContent = 'Ключ заблокирован'; sub.textContent = 'Пароль не введён';
+    btn.textContent = 'Ввести…';
     btn.onclick = () => openPasswordModal();
   }
 }
@@ -136,7 +152,7 @@ function showPage(name) {
 document.querySelectorAll('.nav-item').forEach((b) => (b.onclick = () => showPage(b.dataset.page)));
 
 // ---------------------------------------------------------------------------
-// Drag & drop (события Tauri: окно целиком принимает перетаскивание)
+// Drag & drop (окно принимает перетаскивание целиком)
 // ---------------------------------------------------------------------------
 function activeDropzone() {
   if (document.querySelector('#page-sign.active')) return state.signMode === 'pdf' ? $('dzSign') : $('dzFile');
@@ -168,11 +184,6 @@ function setFileCard(cardId, nameId, metaId, path, meta) {
   $(nameId).textContent = baseName(path);
   $(metaId).textContent = meta;
 }
-async function describe(path) {
-  const m = await fileMeta(path);
-  if (!m) return path;
-  return `${fmtSize(m.size)} · ${m.modified ? 'изменён ' + m.modified : ''} · ${dirName(path)}`;
-}
 
 async function setSignPath(p) {
   if (!/\.pdf$/i.test(p)) { toast('Нужен PDF-файл', 'err'); return; }
@@ -191,7 +202,7 @@ async function setBatchFolder(p) {
   $('batchCard').classList.remove('hidden');
   $('batchName').textContent = baseName(p) || p;
   const m = await invoke('count_pdfs', { folder: p }).catch(() => null);
-  $('batchMeta').textContent = (m ? `${m.count} PDF в папке · ` : '') + p;
+  $('batchMeta').textContent = (m ? `${m.count} PDF для подписания · ` : '') + p;
   $('btnBatch').disabled = false;
 }
 
@@ -238,8 +249,8 @@ function showSignResult(res) {
   $('signResult').classList.remove('hidden');
   $('resPath').textContent = res.dst;
   $('resPades').textContent = res.pades;
-  $('resStamp').textContent = res.invisible ? 'невидимая подпись' : 'штамп с QR';
-  $('resTsa').textContent = res.tsa ? res.tsa : 'нет (подпись без метки времени)';
+  $('resStamp').textContent = res.invisible ? 'Невидимая подпись' : 'Штамп с QR-кодом';
+  $('resTsa').textContent = res.tsa ? res.tsa : 'Нет (подпись без метки времени)';
 }
 
 async function doSignFile() {
@@ -317,15 +328,15 @@ function renderBatch(rep) {
   const tb = $('batchTable').querySelector('tbody'); tb.innerHTML = '';
   for (const it of rep.items) {
     const tr = document.createElement('tr');
-    const badge = it.status === 'ok' ? '<span class="badge badge-ok">подписан</span>' : it.status === 'active' ? '<span class="badge badge-warn">пропущен</span>' : '<span class="badge badge-bad">ошибка</span>';
-    tr.innerHTML = `<td>${escapeHtml(it.name)}</td><td>${badge}</td><td class="muted">${escapeHtml(it.message)}</td>`;
+    const tag = it.status === 'ok' ? '<span class="tag success">Подписан</span>' : it.status === 'active' ? '<span class="tag warning">Пропущен</span>' : '<span class="tag error">Ошибка</span>';
+    tr.innerHTML = `<td>${escapeHtml(it.name)}</td><td>${tag}</td><td class="muted">${escapeHtml(it.message)}</td>`;
     tb.appendChild(tr);
   }
   const s = $('batchSummary'); s.classList.remove('hidden');
-  s.innerHTML = `<span class="badge badge-ok">подписано ${rep.done}</span><span class="badge badge-warn">пропущено ${rep.skipped}</span><span class="badge badge-bad">ошибок ${rep.failed}</span>`;
+  s.innerHTML = `<span class="tag success">Подписано: ${rep.done}</span><span class="tag warning">Пропущено: ${rep.skipped}</span><span class="tag error">Ошибок: ${rep.failed}</span>`;
   $('btnBatchOpen').classList.remove('hidden');
   $('btnBatchOpen').onclick = () => invoke('open_folder', { path: rep.out_dir });
-  toast(`Готово: ${rep.done} подписано, ${rep.skipped} пропущено, ${rep.failed} ошибок`, rep.failed ? 'warn' : 'ok');
+  toast(`Готово: подписано ${rep.done}, пропущено ${rep.skipped}, ошибок ${rep.failed}`, rep.failed ? 'warn' : 'ok');
 }
 function setupBatch() {
   $('dzBatch').onclick = async () => { const p = await pickFolder('Выберите папку с PDF'); if (p) await setBatchFolder(p); };
@@ -354,9 +365,11 @@ async function setVerifySigPath(p) {
   const m = await fileMeta(sig);
   $('verifySigCard').classList.remove('hidden');
   $('verifySigName').textContent = baseName(target) + ' + ' + baseName(sig);
-  $('verifySigMeta').textContent = (m ? 'подпись найдена · ' : '⚠ подпись .sig не найдена рядом · ') + dirName(target);
+  $('verifySigMeta').textContent = (m ? 'Подпись найдена · ' : 'Подпись .sig не найдена рядом · ') + dirName(target);
   $('btnVerifySig').disabled = false;
 }
+function statusLine(kind, ic, text) { return `<div class="status-line ${kind}">${icon(ic)}<span>${escapeHtml(text)}</span></div>`; }
+
 async function doVerifyPdf() {
   if (!state.verifyPath) return;
   busy('Проверяем подписи…');
@@ -370,25 +383,25 @@ async function doVerifyPdf() {
 function renderVerifyPdf(res) {
   $('verifyEmpty').classList.add('hidden');
   const box = $('verifyResult'); box.classList.remove('hidden'); box.innerHTML = '';
-  const head = document.createElement('div');
-  head.className = res.ok ? 'result-ok' : 'result-bad';
-  head.textContent = res.ok ? '✔ Документ подлинный и не изменялся' : '✖ Проверка не пройдена';
-  box.appendChild(head);
+  box.insertAdjacentHTML('beforeend', res.ok
+    ? statusLine('ok', 'check', 'Документ подлинный и не изменялся')
+    : statusLine('bad', 'alert', 'Проверка не пройдена'));
   for (const s of res.signatures) {
     const good = s.intact && s.valid && s.matched_by && !s.revoked;
     const card = document.createElement('div');
-    card.className = 'sig-card ' + (good ? 'ok' : 'bad');
-    const trust = s.matched_by ? s.matched_by : (s.trusted ? 'цепочка доверенная, но сертификат не из вашего хранилища' : 'НЕТ');
+    card.className = 'sig-card';
+    const trust = s.matched_by ? s.matched_by : (s.trusted ? 'Цепочка доверенная, но сертификат не из вашего хранилища' : 'Нет');
+    const row = (k, v) => `<div><span>${k}</span><span>${escapeHtml(v)}</span></div>`;
     card.innerHTML = `
-      <div class="sig-head"><span>Подпись #${s.n}</span><span class="badge ${good ? 'badge-ok' : 'badge-bad'}">${good ? 'верна' : 'проблема'}</span></div>
-      <div class="kv" style="margin-bottom:8px"><dt>Подписант</dt><dd>${escapeHtml(s.signer)}</dd></div>
+      <div class="sig-head"><span>Подпись ${s.n}</span><span class="tag ${good ? 'success' : 'error'}">${good ? 'Верна' : 'Есть замечания'}</span></div>
+      <dl class="kv" style="margin-bottom:8px"><dt>Подписант</dt><dd>${escapeHtml(s.signer)}</dd></dl>
       <div class="sig-grid">
-        <div><span>Целостность</span><span>${s.intact ? 'не нарушена' : 'НАРУШЕНА'}</span></div>
-        <div><span>Криптография</span><span>${s.valid ? 'верна' : 'НЕ ВЕРНА'}</span></div>
-        <div><span>Доверие</span><span>${escapeHtml(trust)}</span></div>
-        <div><span>Отзыв</span><span>${s.revoked ? 'СЕРТИФИКАТ ОТОЗВАН' : 'не отозван'}</span></div>
+        ${row('Целостность', s.intact ? 'не нарушена' : 'НАРУШЕНА')}
+        ${row('Криптография', s.valid ? 'верна' : 'НЕ ВЕРНА')}
+        ${row('Доверие', trust)}
+        ${row('Отзыв', s.revoked ? 'СЕРТИФИКАТ ОТОЗВАН' : 'не отозван')}
       </div>
-      <div class="kv" style="margin-top:8px"><dt>Отпечаток</dt><dd><code class="fp">${groupFp(s.fingerprint)}</code></dd></div>`;
+      <dl class="kv" style="margin-top:8px"><dt>Отпечаток</dt><dd><code class="wrap">${groupFp(s.fingerprint)}</code></dd></dl>`;
     box.appendChild(card);
   }
   toast(res.ok ? 'Подпись верна' : 'Проверка не пройдена', res.ok ? 'ok' : 'err');
@@ -396,7 +409,7 @@ function renderVerifyPdf(res) {
 function renderVerifyFail(msg) {
   $('verifyEmpty').classList.add('hidden');
   const box = $('verifyResult'); box.classList.remove('hidden');
-  box.innerHTML = `<div class="result-bad">✖ Проверка не пройдена</div><p class="muted">${escapeHtml(msg)}</p>`;
+  box.innerHTML = statusLine('bad', 'alert', 'Проверка не пройдена') + `<p class="muted">${escapeHtml(msg)}</p>`;
   toast(msg, 'err', 7000);
 }
 async function doVerifySig() {
@@ -406,12 +419,14 @@ async function doVerifySig() {
     const r = await invoke('verify_file', { path: state.verifySigPath.target, sigPath: state.verifySigPath.sig });
     const ok = r.ok && r.trusted_label;
     const box = $('verifyResult'); $('verifyEmpty').classList.add('hidden'); box.classList.remove('hidden');
-    box.innerHTML = `
-      <div class="${ok ? 'result-ok' : 'result-bad'}">${ok ? '✔ Подпись верна, файл не изменялся' : r.ok ? '⚠ Подпись верна, но подписант не из вашего хранилища' : '✖ Подпись не соответствует файлу'}</div>
+    const head = ok ? statusLine('ok', 'check', 'Подпись верна, файл не изменялся')
+      : r.ok ? statusLine('warn', 'alert', 'Подпись верна, но подписант не из вашего хранилища')
+      : statusLine('bad', 'alert', 'Подпись не соответствует файлу');
+    box.innerHTML = `${head}
       <dl class="kv">
         <dt>Файл</dt><dd>${escapeHtml(state.verifySigPath.target)}</dd>
-        <dt>Доверие</dt><dd>${escapeHtml(r.trusted_label || 'НЕТ')}</dd>
-        <dt>Отпечаток подписанта</dt><dd><code class="fp">${groupFp(r.signer_fingerprint)}</code></dd>
+        <dt>Доверие</dt><dd>${escapeHtml(r.trusted_label || 'Нет')}</dd>
+        <dt>Отпечаток подписанта</dt><dd><code class="wrap">${groupFp(r.signer_fingerprint)}</code></dd>
       </dl>`;
     toast(ok ? 'Подпись верна' : 'Проверка не пройдена', ok ? 'ok' : 'err');
   } catch (e) { renderVerifyFail(String(e.message || e)); } finally { busyOff(); }
@@ -432,7 +447,6 @@ function setupVerify() {
   $('verifySigClear').onclick = () => { state.verifySigPath = null; $('verifySigCard').classList.add('hidden'); $('btnVerifySig').disabled = true; };
   $('btnVerifySig').onclick = doVerifySig;
 }
-function escapeHtml(s) { return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
 
 // ---------------------------------------------------------------------------
 // Сертификат
@@ -442,18 +456,29 @@ async function refreshCert() {
   $('certEmpty').classList.toggle('hidden', st.exists);
   $('certInfo').classList.toggle('hidden', !st.exists);
   $('genTitle').textContent = st.exists ? 'Пересоздать ключ (старый будет архивирован)' : 'Создать ключ и сертификат';
-  if (!st.exists) { $('certBadge').textContent = 'нет ключа'; $('certBadge').className = 'badge badge-warn'; return; }
+  const b = $('certBadge');
+  if (!st.exists) { b.textContent = 'Нет ключа'; b.className = 'tag warning'; return; }
   const i = st.info; if (!i) return;
   $('cCn').textContent = i.common_name || '—';
   $('cOrg').textContent = i.organization || '—';
   $('cSerial').textContent = i.serial_hex || '—';
   $('cValid').textContent = `${i.not_before} — ${i.not_after}`;
   const d = i.days_left;
-  $('cDays').textContent = d == null ? '—' : d >= 0 ? `${d} дн.` : 'ИСТЁК';
+  $('cDays').textContent = d == null ? '—' : d >= 0 ? `${d} дн.` : 'Истёк';
   $('cFp').textContent = groupFp(i.fingerprint_grouped.replace(/\s+/g, ''));
-  const b = $('certBadge');
-  if (d != null && d <= 30) { b.textContent = d < 0 ? 'истёк' : `истекает через ${d} дн.`; b.className = 'badge badge-bad'; }
-  else { b.textContent = 'действует'; b.className = 'badge badge-ok'; }
+  if (d != null && d <= 30) { b.textContent = d < 0 ? 'Истёк' : `Истекает через ${d} дн.`; b.className = 'tag error'; }
+  else { b.textContent = 'Действует'; b.className = 'tag success'; }
+}
+function pwWarnings() {
+  const pw = $('genPw').value; const w = [];
+  if (pw && pw.length < 10) w.push('Короче 10 символов');
+  if (pw && /^\d+$/.test(pw)) w.push('Только цифры');
+  if (pw && pw.length >= 10) {
+    const classes = [/[a-z]/, /[A-Z]/, /\d/, /[^A-Za-z0-9]/].map((r) => r.test(pw)).filter(Boolean).length;
+    if (classes < 3) w.push('Мало разнообразия: нужны буквы обоих регистров, цифры или символы');
+  }
+  if (['password', '12345678', 'qwerty123', 'пароль'].includes(pw.toLowerCase())) w.push('Словарный пароль');
+  $('genWarnings').innerHTML = w.map((x) => `<div>${escapeHtml(x)}</div>`).join('');
 }
 function setupCert() {
   $('btnCopyFp').onclick = async () => { try { await navigator.clipboard.writeText($('cFp').textContent.replace(/\s+/g, '')); toast('Отпечаток скопирован'); } catch { toast('Не удалось скопировать', 'err'); } };
@@ -462,11 +487,11 @@ function setupCert() {
   $('btnGen').onclick = async () => {
     const pw = $('genPw').value, pw2 = $('genPw2').value;
     if (pw !== pw2) { toast('Пароли не совпадают', 'err'); return; }
-    if (pw && pw.length < 10) { toast('Пароль короче 10 символов — небезопасно', 'warn'); }
-    if (!pw) { if (!(await confirmDialog('Ключ без пароля', 'Создать ключ БЕЗ пароля? Любой, кто получит cert.pfx, сможет подписывать за вас.', 'Создать без пароля'))) return; }
+    if (pw && pw.length < 10) { toast('Пароль короче 10 символов — это небезопасно', 'warn'); }
+    if (!pw) { if (!(await confirmDialog('Ключ без пароля', 'Создать ключ БЕЗ пароля? Любой, кто получит cert.pfx, сможет подписывать от вашего имени.', 'Создать без пароля'))) return; }
     const exists = !$('certInfo').classList.contains('hidden');
-    if (exists && !(await confirmDialog('Пересоздать ключ', 'Текущий сертификат будет перенесён в архив. Старые подписи продолжат проверяться, но новыми документами подписывает уже новый ключ. Продолжить?', 'Пересоздать'))) return;
-    busy('Генерируем RSA-ключ и сертификат…');
+    if (exists && !(await confirmDialog('Пересоздать ключ', 'Текущий сертификат будет перенесён в архив. Старые подписи продолжат проверяться, но новые документы будут подписываться уже новым ключом. Продолжить?', 'Пересоздать'))) return;
+    busy('Создаём RSA-ключ и сертификат…');
     try {
       const bits = Number($('genBits').value), days = Number($('genDays').value), cn = $('genCn').value.trim();
       const cur = await invoke('load_config');
@@ -480,17 +505,6 @@ function setupCert() {
     } catch (e) { toast(String(e.message || e), 'err', 8000); } finally { busyOff(); }
   };
 }
-function pwWarnings() {
-  const pw = $('genPw').value; const w = [];
-  if (pw && pw.length < 10) w.push('короче 10 символов');
-  if (pw && /^\d+$/.test(pw)) w.push('только цифры');
-  if (pw && pw.length >= 10) {
-    const classes = [/[a-z]/, /[A-Z]/, /\d/, /[^A-Za-z0-9]/].map((r) => r.test(pw)).filter(Boolean).length;
-    if (classes < 3) w.push('мало разнообразия (буквы/регистр/цифры/символы)');
-  }
-  if (['password', '12345678', 'qwerty123', 'пароль'].includes(pw.toLowerCase())) w.push('словарный пароль');
-  $('genWarnings').innerHTML = w.map((x) => `<div>${escapeHtml(x)}</div>`).join('');
-}
 
 // ---------------------------------------------------------------------------
 // Журнал
@@ -499,15 +513,15 @@ async function refreshJournal() {
   try {
     const ch = await invoke('journal_chain');
     const b = $('chainBadge');
-    b.textContent = `цепочка: ${ch.intact ? 'ЦЕЛОСТНА' : 'НАРУШЕНА'} · ${ch.count} зап.`;
-    b.className = 'badge ' + (ch.intact ? 'badge-ok' : 'badge-bad');
+    b.textContent = `Цепочка: ${ch.intact ? 'целостна' : 'НАРУШЕНА'} · ${ch.count} зап.`;
+    b.className = 'tag ' + (ch.intact ? 'success' : 'error');
     const rows = await invoke('journal', { limit: 500 });
     const tb = $('journalBody'); tb.innerHTML = '';
     if (!rows.length) { tb.innerHTML = '<tr><td colspan="5" class="muted">Журнал пуст.</td></tr>'; return; }
     for (const r of rows) {
       const tr = document.createElement('tr');
-      const rc = r.result === 'ok' ? 'badge-ok' : r.result === 'fail' ? 'badge-bad' : '';
-      tr.innerHTML = `<td>${r.id}</td><td class="mono">${escapeHtml(r.ts)}</td><td>${escapeHtml(ACTION_LABELS[r.action] || r.action)}</td><td title="${escapeHtml(r.input_path)}">${escapeHtml(baseName(r.input_path) || '—')}</td><td><span class="badge ${rc}">${escapeHtml(r.result)}</span></td>`;
+      const rc = r.result === 'ok' ? 'success' : r.result === 'fail' ? 'error' : '';
+      tr.innerHTML = `<td>${r.id}</td><td class="mono">${escapeHtml(r.ts)}</td><td>${escapeHtml(ACTION_LABELS[r.action] || r.action)}</td><td title="${escapeHtml(r.input_path)}">${escapeHtml(baseName(r.input_path) || '—')}</td><td><span class="tag ${rc}">${escapeHtml(r.result)}</span></td>`;
       tb.appendChild(tr);
     }
   } catch (e) { $('journalBody').innerHTML = `<tr><td colspan="5" class="muted">${escapeHtml(String(e.message || e))}</td></tr>`; }
@@ -598,17 +612,16 @@ function drawStampPreview() {
 (async function init() {
   try {
     state.info = await invoke('app_info');
-    $('version').textContent = 'v' + state.info.version;
+    $('version').textContent = 'Версия ' + state.info.version;
     $('setDataDir').textContent = state.info.data_dir;
     $('setConfigPath').textContent = state.info.config_path;
     $('setAuditPath').textContent = state.info.audit_path;
     $('setTrustDir').textContent = state.info.trust_dir;
-    $('setPageLocked').textContent = state.info.page_locked ? 'память под паролем заблокирована (mlock/VirtualLock)' : 'обычная память';
+    $('setPageLocked').textContent = state.info.page_locked ? 'Страницы памяти с паролем заблокированы (mlock/VirtualLock)' : 'Обычная память';
   } catch (e) { console.error(e); }
   state.cfg = await invoke('load_config');
   setupSign(); setupBatch(); setupVerify(); setupCert(); setupJournal(); setupSettings();
   await setupDnD();
   fillSettings(); updateSecretState(); refreshCert(); refreshJournal();
   setInterval(updateSecretState, 1000);
-  $('pwModal').addEventListener('click', (e) => { if (e.target === $('pwModal')) { /* закрывать только кнопками */ } });
 })();

@@ -22,8 +22,20 @@ tests/interop/  проверка совместимости с Python-верси
 
 ## Скачанные готовые файлы
 
-Готовые сборки для Windows (без установки Rust): вкладка **Actions** → последний успешный запуск *Build Windows .exe* → **Artifacts**
-(`esign-cli-windows-x64`, `ESign-windows-x64`). Для версии в разделе **Releases** поставьте тег: `git tag v0.1.0 && git push origin v0.1.0`.
+Готовые сборки для Windows (без установки Rust) — в разделе **Releases**:
+<https://github.com/M1stret/EZP/releases/latest>
+
+| Файл | Что это |
+|---|---|
+| `ESign-setup-windows-x64.exe` | установщик графического приложения — для большинства пользователей |
+| `ESign-windows-x64.exe` | то же приложение одним файлом, без установки (нужен WebView2: в Windows 11 уже есть) |
+| `esign-cli-windows-x64.exe` | консольная утилита `esign` для командной строки и скриптов |
+
+Файлы не подписаны кодовой подписью, поэтому SmartScreen покажет предупреждение — «Подробнее → Выполнить в любом случае».
+
+Самые свежие сборки из ветки `main` — вкладка **Actions** → последний успешный запуск *Build Windows .exe* → **Artifacts**
+(`esign-cli-windows-x64`, `ESign-windows-x64`). Новый Release создаётся автоматически при публикации тега вида `v*`:
+`git tag v0.1.1 && git push origin v0.1.1`.
 
 ## Быстрый старт (Windows)
 

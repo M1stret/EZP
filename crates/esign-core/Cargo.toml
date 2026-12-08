@@ -1,0 +1,40 @@
+[package]
+name = "esign-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Ядро EZP: конфиг, секреты в ОЗУ, журнал с хэш-цепочкой, сертификаты, CMS"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+chrono.workspace = true
+sha2.workspace = true
+hex.workspace = true
+zeroize.workspace = true
+dirs.workspace = true
+hostname.workspace = true
+rcgen = { version = "0.14", features = ["pem", "x509-parser"] }
+x509-cert = { version = "0.2", features = ["pem", "std"] }
+der = { version = "0.7", features = ["pem"] }
+const-oid = "0.9"
+spki = "0.7"
+rsa = "0.9"
+pkcs8 = { version = "0.10", features = ["pem"] }
+rand = "0.8"
+signature = "2"
+cms = { version = "0.2", features = ["builder"] }
+keystore-core = "1.0"
+keystore-pkcs12 = "1.0"
+pem = "3.0"
+base64 = "0.22"
+time = "0.3"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+rusqlite = "0.32"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_System_Memory"] }
+rusqlite = { version = "0.32", features = ["bundled"] }

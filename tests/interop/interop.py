@@ -1,0 +1,167 @@
+#!/usr/bin/env python3
+"""Интероперабельность Python ↔ Rust: подписывает и проверяет тем же стеком,
+что и исходная Python-версия EZP (pyHanko + cryptography).
+
+    python3 interop.py verify-pdf  <pdf> <data_dir>
+    python3 interop.py verify-sig  <file> <file.sig> <data_dir>
+    python3 interop.py sign-pdf    <in.pdf> <out.pdf> <data_dir> <password>
+    python3 sign-file  <file> <data_dir> <password>
+
+`data_dir` — каталог с cert/cert.pem, cert/cert.pfx и trust/*.pem
+(тот же формат, что у Python-версии и у Rust-версии).
+"""
+import hashlib
+import json
+import sys
+from pathlib import Path
+
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import padding
+from cryptography.hazmat.primitives.serialization import pkcs12, pkcs7
+
+
+def cert_dir(data_dir: Path) -> Path:
+    """Каталог ключа: data_dir/<output_dir из config.json> (по умолчанию 'cert')."""
+    try:
+        cfg = json.loads((data_dir / "config.json").read_text(encoding="utf-8"))
+        return data_dir / (cfg.get("output_dir") or "cert")
+    except Exception:  # noqa: BLE001
+        return data_dir / "cert"
+
+
+def trust_roots(data_dir: Path):
+    roots = []
+    for pem in [cert_dir(data_dir) / "cert.pem", *sorted((data_dir / "trust").glob("*.pem"))]:
+        if pem.exists():
+            roots.append(x509.load_pem_x509_certificate(pem.read_bytes()))
+    return roots
+
+
+def cmd_verify_pdf(pdf: Path, data_dir: Path) -> int:
+    # Так же, как verify_pdf.py Python-версии: asn1crypto-сертификаты как trust roots,
+    # KeyUsageConstraints, summary()/bottom_line.
+    import logging
+    logging.getLogger("pyhanko").setLevel(logging.CRITICAL)
+    logging.getLogger("pyhanko_certvalidator").setLevel(logging.CRITICAL)
+    from asn1crypto import x509 as ax509
+    from pyhanko.pdf_utils.reader import PdfFileReader
+    from pyhanko.sign.validation import validate_pdf_signature
+    from pyhanko.sign.validation.settings import KeyUsageConstraints
+    from pyhanko_certvalidator import ValidationContext
+
+    roots = []
+    from asn1crypto import pem as apem
+    for pemf in [cert_dir(data_dir) / "cert.pem", *sorted((data_dir / "trust").glob("*.pem"))]:
+        if pemf.exists():
+            _, _, der = apem.unarmor(pemf.read_bytes())
+            roots.append(ax509.Certificate.load(der))
+    if not roots:
+        print("PYHANKO_FAIL: нет доверенных сертификатов")
+        return 2
+    vc = ValidationContext(trust_roots=roots, allow_fetching=False)
+    ku = KeyUsageConstraints(key_usage={"digital_signature"}, explicit_extd_key_usage_required=False)
+
+    ok_all = True
+    with pdf.open("rb") as f:
+        reader = PdfFileReader(f)
+        sigs = list(reader.embedded_signatures)
+        if not sigs:
+            print("PYHANKO_FAIL: нет подписей")
+            return 2
+        for i, emb in enumerate(sigs, 1):
+            st = validate_pdf_signature(emb, signer_validation_context=vc, key_usage_settings=ku)
+            summary = st.summary()
+            intact = "INTACT" in summary
+            trusted = "TRUSTED" in summary
+            valid = bool(st.bottom_line)
+            cert = emb.signer_cert
+            print(f"  подпись #{i} ({emb.field_name}): signer={cert.subject.human_friendly} "
+                  f"intact={intact} trusted={trusted} bottom_line={valid}")
+            print("    " + " | ".join(summary.splitlines()))
+            if not (intact and trusted and valid):
+                print("    " + str(summary).replace("\n", "\n    "))
+            ok_all = ok_all and intact and trusted and valid
+    print("PYHANKO_OK" if ok_all else "PYHANKO_FAIL")
+    return 0 if ok_all else 2
+
+
+def cmd_verify_sig(target: Path, sig_path: Path, data_dir: Path) -> int:
+    certs = pkcs7.load_der_pkcs7_certificates(sig_path.read_bytes())
+    if not certs:
+        print("SIG_FAIL: нет сертификата")
+        return 2
+    cert = certs[0]
+    from asn1crypto import cms as _cms  # есть в зависимостях Python-версии
+    content = _cms.ContentInfo.load(sig_path.read_bytes())
+    signature = content["content"]["signer_infos"][0]["signature"].native
+    try:
+        cert.public_key().verify(signature, target.read_bytes(), padding.PKCS1v15(), hashes.SHA256())
+        ok = True
+    except Exception as e:  # noqa: BLE001
+        print("  ошибка криптографии:", e)
+        ok = False
+    fp = hashlib.sha256(cert.public_bytes(serialization.Encoding.DER)).hexdigest().upper()
+    trusted = any(r.fingerprint(hashes.SHA256()).hex().upper() == fp for r in trust_roots(data_dir))
+    print(f"  signer={cert.subject.rfc4514_string()} fp={fp[:16]}… verify={ok} trusted={trusted}")
+    print("SIG_OK" if ok and trusted else "SIG_FAIL")
+    return 0 if ok and trusted else 2
+
+
+def cmd_sign_pdf(src: Path, dst: Path, data_dir: Path, password: str) -> int:
+    from pyhanko.pdf_utils.incremental_writer import IncrementalPdfFileWriter
+    from pyhanko.sign import signers
+
+    signer = signers.SimpleSigner.load_pkcs12(
+        pfx_file=cert_dir(data_dir) / "cert.pfx", passphrase=password.encode() or None)
+    if signer is None:
+        print("PY_SIGN_FAIL: не удалось открыть cert.pfx")
+        return 4
+    meta = signers.PdfSignatureMetadata(field_name="Signature_PyHanko", reason="interop test")
+    with src.open("rb") as fin:
+        w = IncrementalPdfFileWriter(fin)
+        out = signers.sign_pdf(w, meta, signer=signer)
+        with dst.open("wb") as fout:
+            fout.write(out.getvalue())
+    print(f"PY_SIGN_OK: {dst}")
+    return 0
+
+
+def cmd_sign_file(target: Path, data_dir: Path, password: str) -> int:
+    key, cert, _ = pkcs12.load_key_and_certificates(
+        (cert_dir(data_dir) / "cert.pfx").read_bytes(), password.encode() or None)
+    signature = (
+        pkcs7.PKCS7SignatureBuilder()
+        .set_data(target.read_bytes())
+        .add_signer(cert, key, hashes.SHA256())
+        .sign(serialization.Encoding.DER, options=[
+            pkcs7.PKCS7Options.DetachedSignature,
+            pkcs7.PKCS7Options.Binary,
+            pkcs7.PKCS7Options.NoAttributes,
+        ])
+    )
+    sig_path = target.with_name(target.name + ".sig")
+    sig_path.write_bytes(signature)
+    print(f"PY_SIGNFILE_OK: {sig_path}")
+    return 0
+
+
+def main(argv):
+    if len(argv) < 3:
+        print(__doc__)
+        return 1
+    cmd, args = argv[1], argv[2:]
+    if cmd == "verify-pdf" and len(args) == 2:
+        return cmd_verify_pdf(Path(args[0]), Path(args[1]))
+    if cmd == "verify-sig" and len(args) == 3:
+        return cmd_verify_sig(Path(args[0]), Path(args[1]), Path(args[2]))
+    if cmd == "sign-pdf" and len(args) == 4:
+        return cmd_sign_pdf(Path(args[0]), Path(args[1]), Path(args[2]), args[3])
+    if cmd == "sign-file" and len(args) == 3:
+        return cmd_sign_file(Path(args[0]), Path(args[1]), args[2])
+    print("неверные аргументы\n" + __doc__)
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

@@ -1,0 +1,22 @@
+[package]
+name = "esign-pdf"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Подпись и проверка PDF (PAdES) для EZP: штамп с кириллицей и QR, TSA, LTV"
+
+[dependencies]
+esign-core = { path = "../esign-core" }
+thiserror.workspace = true
+serde.workspace = true
+pdf_signer = { version = "0.3", features = ["https"] }
+lopdf = "0.36"
+qrcode = { version = "0.14", default-features = false }
+ab_glyph = "0.2"
+png = "0.18"
+chrono.workspace = true
+sha2.workspace = true
+hex.workspace = true
+cms = "0.2"
+der = "0.7"
+x509-cert = { version = "0.2", features = ["std"] }

@@ -1,0 +1,259 @@
+//! Конфигурация — порт `esign_common.load_config/save_config`.
+//! Формат `config.json` не меняется: Python- и Rust-версии читают один файл.
+
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::{CoreError, Result};
+
+/// Настройки подписи. Поля 1-в-1 как в Python `config.json`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Config {
+    pub common_name: String,
+    #[serde(default)]
+    pub title: String,
+    pub organization: String,
+    #[serde(default)]
+    pub unit: String,
+    #[serde(default = "default_country")]
+    pub country: String,
+    #[serde(default)]
+    pub region: String,
+    #[serde(default)]
+    pub city: String,
+    #[serde(default)]
+    pub email: String,
+    #[serde(default = "default_key_size")]
+    pub key_size: u32,
+    #[serde(default = "default_valid_days")]
+    pub valid_days: u32,
+    #[serde(default = "default_output_dir")]
+    pub output_dir: String,
+    #[serde(default)]
+    pub tsa_url: String,
+    #[serde(default)]
+    pub verify_url: String,
+    #[serde(default = "default_true")]
+    pub embed_validation_info: bool,
+    #[serde(default)]
+    pub pades_lta: bool,
+    #[serde(default)]
+    pub invisible_signature: bool,
+    #[serde(default)]
+    pub docmdp_no_changes: bool,
+    #[serde(default)]
+    pub allow_active_content: bool,
+    #[serde(default)]
+    pub font_path: String,
+    #[serde(default = "default_stamp_box")]
+    pub stamp_box: [i64; 4],
+    #[serde(default = "default_stamp_header")]
+    pub stamp_header: String,
+    #[serde(default = "default_stamp_color")]
+    pub stamp_color: String,
+    #[serde(default = "default_stamp_font_size")]
+    pub stamp_font_size: u32,
+    #[serde(default = "default_stamp_leading")]
+    pub stamp_leading: u32,
+}
+
+fn default_country() -> String {
+    "RU".to_string()
+}
+fn default_key_size() -> u32 {
+    3072
+}
+fn default_valid_days() -> u32 {
+    730
+}
+fn default_output_dir() -> String {
+    "cert".to_string()
+}
+fn default_true() -> bool {
+    true
+}
+fn default_stamp_box() -> [i64; 4] {
+    [40, 56, 244, 140]
+}
+fn default_stamp_header() -> String {
+    "Документ подписан электронной подписью".to_string()
+}
+fn default_stamp_color() -> String {
+    "#21305F".to_string()
+}
+fn default_stamp_font_size() -> u32 {
+    8
+}
+fn default_stamp_leading() -> u32 {
+    10
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            common_name: String::new(),
+            title: String::new(),
+            organization: String::new(),
+            unit: String::new(),
+            country: default_country(),
+            region: String::new(),
+            city: String::new(),
+            email: String::new(),
+            key_size: default_key_size(),
+            valid_days: default_valid_days(),
+            output_dir: default_output_dir(),
+            tsa_url: String::new(),
+            verify_url: String::new(),
+            embed_validation_info: true,
+            pades_lta: false,
+            invisible_signature: false,
+            docmdp_no_changes: false,
+            allow_active_content: false,
+            font_path: String::new(),
+            stamp_box: default_stamp_box(),
+            stamp_header: default_stamp_header(),
+            stamp_color: default_stamp_color(),
+            stamp_font_size: default_stamp_font_size(),
+            stamp_leading: default_stamp_leading(),
+        }
+    }
+}
+
+impl Config {
+    /// Каталог данных (ключ, конфиг, журнал).
+    /// Windows: `%APPDATA%\ESign`, Linux/macOS: `~/.esign`.
+    /// Совпадает с Python-версией (`_resolve_data_dir`).
+    pub fn data_dir() -> PathBuf {
+        data_dir()
+    }
+
+    pub fn config_path() -> PathBuf {
+        Self::data_dir().join("config.json")
+    }
+
+    pub fn cert_dir(&self) -> PathBuf {
+        Self::data_dir().join(&self.output_dir)
+    }
+
+    pub fn cert_path(&self) -> PathBuf {
+        self.cert_dir().join("cert.pem")
+    }
+
+    pub fn pfx_path(&self) -> PathBuf {
+        self.cert_dir().join("cert.pfx")
+    }
+
+    pub fn audit_path() -> PathBuf {
+        Self::data_dir().join("audit.db")
+    }
+
+    pub fn revoked_path() -> PathBuf {
+        Self::data_dir().join("revoked_fingerprints.txt")
+    }
+
+    pub fn trust_dir() -> PathBuf {
+        Self::data_dir().join("trust")
+    }
+
+    pub fn load() -> Result<Self> {
+        let path = Self::config_path();
+        if !path.exists() {
+            ensure_data_dir()?;
+            return Ok(Self::default());
+        }
+        let text = std::fs::read_to_string(&path)?;
+        serde_json::from_str(&text)
+            .map_err(|e| CoreError::Config(format!("{path:?}: {e}")))
+    }
+
+    pub fn save(&self) -> Result<()> {
+        ensure_data_dir()?;
+        let text = serde_json::to_string_pretty(self)
+            .map_err(|e| CoreError::Config(e.to_string()))?;
+        std::fs::write(Self::config_path(), text + "\n")?;
+        Ok(())
+    }
+
+    /// Проверка формата цвета `#RRGGBB` (как `common.hex_rgb`).
+    pub fn stamp_rgb(&self) -> Result<(f64, f64, f64)> {
+        let s = self.stamp_color.trim().trim_start_matches('#');
+        if s.len() != 6 || !s.chars().all(|c| c.is_ascii_hexdigit()) {
+            return Err(CoreError::Config(format!(
+                "цвет должен быть #RRGGBB, а не {:?}",
+                self.stamp_color
+            )));
+        }
+        let r = u8::from_str_radix(&s[0..2], 16).unwrap_or(0) as f64 / 255.0;
+        let g = u8::from_str_radix(&s[2..4], 16).unwrap_or(0) as f64 / 255.0;
+        let b = u8::from_str_radix(&s[4..6], 16).unwrap_or(0) as f64 / 255.0;
+        Ok((r, g, b))
+    }
+}
+
+/// Каталог данных профиля пользователя.
+/// Переопределяется переменной окружения `ESIGN_DATA_DIR` (портативный режим, тесты).
+pub fn data_dir() -> PathBuf {
+    if let Some(d) = std::env::var_os("ESIGN_DATA_DIR") {
+        if !d.is_empty() {
+            return PathBuf::from(d);
+        }
+    }
+    if let Some(appdata) = std::env::var_os("APPDATA") {
+        if cfg!(target_os = "windows") {
+            return PathBuf::from(appdata).join("ESign");
+        }
+    }
+    if let Some(home) = dirs::home_dir() {
+        if cfg!(target_os = "windows") {
+            return home.join("AppData").join("Roaming").join("ESign");
+        }
+        return home.join(".esign");
+    }
+    PathBuf::from(".esign")
+}
+
+/// Создаёт каталог данных и папку `trust/` (как `ensure_data_dir`).
+pub fn ensure_data_dir() -> Result<PathBuf> {
+    let dir = data_dir();
+    std::fs::create_dir_all(&dir)?;
+    std::fs::create_dir_all(dir.join("trust"))?;
+    Ok(dir)
+}
+
+/// Безопасная запись файла с правами 600 (POSIX).
+pub fn secure_write(path: &Path, data: &[u8]) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(path, data)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+    }
+    Ok(())
+}
+
+/// SHA-256 файла в верхнем регистре (как `common.sha256_file`).
+pub fn sha256_file(path: &Path) -> Result<String> {
+    use sha2::{Digest, Sha256};
+    let data = std::fs::read(path)?;
+    Ok(hex::encode(Sha256::digest(&data)).to_uppercase())
+}
+
+/// SHA-256 байтов в верхнем регистре.
+pub fn sha256_bytes(data: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    hex::encode(Sha256::digest(data)).to_uppercase()
+}
+
+/// Группировка отпечатка по 4 символа (как `common.fp_grouped`).
+pub fn fp_grouped(fp_hex: &str) -> String {
+    fp_hex
+        .as_bytes()
+        .chunks(4)
+        .map(|c| String::from_utf8_lossy(c).into_owned())
+        .collect::<Vec<_>>()
+        .join(" ")
+}

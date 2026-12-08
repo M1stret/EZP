@@ -1,41 +1,13 @@
-# Rust / Cargo артефакты и кэш
-.cargo/
-target/
-**/*.rs.bk
-
-# Python / PyInstaller артефакты
-__pycache__/
-*.py[cod]
-*$py.class
-*.so
-.Python
-env/
-venv/
-.venv/
-build/
-dist/
-downloads/
-eggs/
-.eggs/
-lib/
-lib64/
-parts/
-sdist/
-var/
-wheels/
-*.egg-info/
-.installed.cfg
-*.egg
-*.spec
-
-# Секреты, ключи и сертификаты (ОБЯЗАТЕЛЬНО раскомментируйте, если это не тестовые заглушки)
-# *.pem
-# cert/
-# trust/
-
-# IDE и ОС
-.vscode/
-.idea/
-*.swp
+/target
+/crates/esign-gui/target
+/dist
+*.log
 .DS_Store
 Thumbs.db
+# локальные данные, случайно попавшие в папку (не должны быть в репозитории)
+/cert/*.pfx
+/cert/cert.pem
+/audit.db
+/config.json
+/trust/*.pem
+/revoked_fingerprints.txt

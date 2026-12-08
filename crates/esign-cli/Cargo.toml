@@ -1,0 +1,19 @@
+[package]
+name = "esign-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "CLI EZP: generate/sign/verify/batch (замена Python-скриптов 1-в-1)"
+
+[[bin]]
+name = "esign"
+path = "src/main.rs"
+
+[dependencies]
+esign-core = { path = "../esign-core" }
+esign-pdf = { path = "../esign-pdf" }
+clap = { version = "4", features = ["derive"] }
+chrono.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

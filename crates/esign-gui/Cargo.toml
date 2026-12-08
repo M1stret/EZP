@@ -1,0 +1,38 @@
+[package]
+name = "esign-gui"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "EZP — графический интерфейс (Tauri 2): подписание, сертификат, журнал, настройки"
+publish = false
+
+# Отдельный workspace: GUI собирается отдельно (Windows + WebView2),
+#   cd crates/esign-gui && cargo build          # dev-сборка
+#   cargo tauri build                            # .exe + установщик
+# чтобы основная сборка в Linux не требовала webkit2gtk.
+[workspace]
+
+[lib]
+name = "esign_gui_lib"
+crate-type = ["rlib"]
+
+[[bin]]
+name = "esign-gui"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = "0.4"
+esign-core = { path = "../esign-core" }
+esign-pdf = { path = "../esign-pdf" }
+
+[profile.release]
+lto = true
+opt-level = 2
+codegen-units = 1

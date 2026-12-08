@@ -1,0 +1,37 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/esign-core",
+    "crates/esign-pdf",
+    "crates/esign-cli",
+    # GUI собирается отдельно на Windows (нужен WebView2):
+    #   cargo build -p esign-gui
+    # В workspace по умолчанию не входит, чтобы `cargo build` в Linux-песочнице
+    # не требовал webkit2gtk.
+]
+default-members = [
+    "crates/esign-core",
+    "crates/esign-pdf",
+    "crates/esign-cli",
+]
+exclude = ["crates/esign-gui"]
+
+[workspace.package]
+edition = "2021"
+version = "0.1.0"
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2.0"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+sha2 = { version = "0.10", features = ["oid"] }
+hex = "0.4"
+zeroize = "1"
+dirs = "6.0"
+hostname = "0.4"
+
+[profile.release]
+lto = true
+opt-level = 2

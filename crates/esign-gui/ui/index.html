@@ -1,0 +1,442 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>EZP — личная электронная подпись</title>
+  <link rel="stylesheet" href="app.css" />
+</head>
+<body>
+  <div class="app">
+    <!-- ===================== Боковая панель ===================== -->
+    <aside class="sidebar">
+      <div class="brand">
+        <svg class="brand-icon" viewBox="0 0 128 128" aria-hidden="true">
+          <defs>
+            <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stop-color="#3B5BDB"/><stop offset="1" stop-color="#21305F"/>
+            </linearGradient>
+          </defs>
+          <rect x="5" y="5" width="118" height="118" rx="28" fill="url(#bg)"/>
+          <path d="M34 64 L56 87 L94 41" fill="none" stroke="#fff" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M34 101 L94 101" stroke="#fff" stroke-width="6" stroke-linecap="round"/>
+        </svg>
+        <div>
+          <div class="brand-name">EZP</div>
+          <div class="brand-sub">личная электронная подпись</div>
+        </div>
+      </div>
+
+      <nav class="nav">
+        <button class="nav-item active" data-page="sign">
+          <svg viewBox="0 0 24 24"><path d="M14 3l7 7-11 11H3v-7L14 3zm0 2.8L5.8 14H10v4.2L18.2 10 14 5.8z"/></svg>
+          <span>Подписание</span>
+        </button>
+        <button class="nav-item" data-page="batch">
+          <svg viewBox="0 0 24 24"><path d="M3 5h8l2 2h8v12H3V5zm2 2v10h14V9h-7.2l-2-2H5z"/></svg>
+          <span>Пакетная подпись</span>
+        </button>
+        <button class="nav-item" data-page="verify">
+          <svg viewBox="0 0 24 24"><path d="M12 2l8 3v6c0 5-3.4 9.4-8 11-4.6-1.6-8-6-8-11V5l8-3zm-1 13l6-6-1.4-1.4L11 12.2 8.4 9.6 7 11l4 4z"/></svg>
+          <span>Проверка</span>
+        </button>
+        <button class="nav-item" data-page="cert">
+          <svg viewBox="0 0 24 24"><path d="M4 4h16v12H9l-5 4V4zm2 2v8h12V6H6z"/></svg>
+          <span>Сертификат</span>
+        </button>
+        <button class="nav-item" data-page="journal">
+          <svg viewBox="0 0 24 24"><path d="M5 3h14v18l-3-2-2 2-2-2-2 2-2-2-3 2V3zm2 2v11.2l1-.7 2 2 2-2 2 2 2-2 1 .7V5H7zm1 2h8v2H8V7zm0 4h8v2H8v-2z"/></svg>
+          <span>Журнал</span>
+        </button>
+        <button class="nav-item" data-page="settings">
+          <svg viewBox="0 0 24 24"><path d="M12 8a4 4 0 100 8 4 4 0 000-8zm9 4l-2.1-.6a7 7 0 00-.6-1.5l1.1-1.9-1.4-1.4-1.9 1.1a7 7 0 00-1.5-.6L14 5h-4l-.6 2.1a7 7 0 00-1.5.6L6 6.6 4.6 8l1.1 1.9a7 7 0 00-.6 1.5L3 12l.1.1 2.1.6a7 7 0 00.6 1.5L4.6 16 6 17.4l1.9-1.1a7 7 0 001.5.6L10 19h4l.6-2.1a7 7 0 001.5-.6l1.9 1.1 1.4-1.4-1.1-1.9a7 7 0 00.6-1.5L21 12z"/></svg>
+          <span>Настройки</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="lock-card" id="lockCard">
+          <div class="lock-row">
+            <span class="dot" id="lockDot"></span>
+            <span id="lockText">Заблокировано</span>
+          </div>
+          <button class="btn btn-light btn-sm" id="lockBtn">Ввести пароль</button>
+        </div>
+        <div class="version" id="version">v—</div>
+      </div>
+    </aside>
+
+    <!-- ===================== Основная область ===================== -->
+    <main class="main">
+      <header class="topbar">
+        <h1 id="pageTitle">Подписание PDF</h1>
+        <div class="topbar-right">
+          <span class="pill" id="ttlPill" title="Пароль хранится в памяти 15 минут">🔒 ключ не разблокирован</span>
+        </div>
+      </header>
+
+      <!-- ---------- Подписание ---------- -->
+      <section class="page active" id="page-sign">
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-head">
+              <h2>Подписать PDF</h2>
+              <div class="seg" id="signMode">
+                <button class="seg-btn active" data-mode="pdf">PDF со штампом</button>
+                <button class="seg-btn" data-mode="file">Любой файл → .sig</button>
+              </div>
+            </div>
+
+            <div id="signPdfPane">
+              <div class="dropzone" id="dzSign" tabindex="0">
+                <svg viewBox="0 0 24 24" class="dz-icon"><path d="M6 2h9l5 5v13a2 2 0 01-2 2H6a2 2 0 01-2-2V4a2 2 0 012-2zm8 1.5V8h4.5L14 3.5zM12 11v5m0-5l-3 3m3-3l3 3" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                <div class="dz-title">Перетащите PDF сюда</div>
+                <div class="dz-sub">или <span class="link">выберите файл</span></div>
+              </div>
+              <div class="file-card hidden" id="signFileCard">
+                <div class="fc-icon">PDF</div>
+                <div class="fc-body">
+                  <div class="fc-name" id="signFileName">—</div>
+                  <div class="fc-meta" id="signFileMeta">—</div>
+                </div>
+                <button class="icon-btn" id="signFileClear" title="Убрать">✕</button>
+              </div>
+              <div class="opts">
+                <label class="check"><input type="checkbox" id="optInvisible" /> <span>Невидимая подпись (без штампа)</span></label>
+                <label class="check"><input type="checkbox" id="optAllowActive" /> <span>Разрешить активное содержимое (JavaScript, формы и т. п.)</span></label>
+                <label class="check"><input type="checkbox" id="optAskOut" /> <span>Спросить, куда сохранить</span></label>
+              </div>
+              <div class="actions">
+                <button class="btn btn-primary" id="btnSign" disabled>Подписать</button>
+                <button class="btn btn-ghost" id="btnSignAndOpen" disabled>Подписать и открыть папку</button>
+              </div>
+            </div>
+
+            <div id="signFilePane" class="hidden">
+              <div class="dropzone" id="dzFile">
+                <svg viewBox="0 0 24 24" class="dz-icon"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8l-6-6zm0 1.5V8h4.5L14 3.5z" fill="currentColor"/></svg>
+                <div class="dz-title">Перетащите любой файл</div>
+                <div class="dz-sub">рядом будет создан <code>имяфайла.sig</code> — отсоединённая подпись CMS/PKCS#7</div>
+              </div>
+              <div class="file-card hidden" id="fileCard">
+                <div class="fc-icon">SIG</div>
+                <div class="fc-body">
+                  <div class="fc-name" id="fileName">—</div>
+                  <div class="fc-meta" id="fileMeta">—</div>
+                </div>
+                <button class="icon-btn" id="fileClear" title="Убрать">✕</button>
+              </div>
+              <div class="actions">
+                <button class="btn btn-primary" id="btnSignFile" disabled>Создать подпись .sig</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="card" id="signResultCard">
+            <div class="card-head"><h2>Результат</h2></div>
+            <div class="empty" id="signEmpty">
+              <div class="empty-icon">✍️</div>
+              <div>Выберите документ — здесь появится результат подписания, уровень PAdES и путь к файлу.</div>
+            </div>
+            <div class="hidden" id="signResult">
+              <div class="result-ok">✔ Подписано</div>
+              <dl class="kv">
+                <dt>Файл</dt><dd id="resPath">—</dd>
+                <dt>Уровень</dt><dd><span class="badge badge-blue" id="resPades">—</span></dd>
+                <dt>Штамп</dt><dd id="resStamp">—</dd>
+                <dt>TSA</dt><dd id="resTsa">—</dd>
+              </dl>
+              <div class="actions">
+                <button class="btn btn-secondary btn-sm" id="btnOpenFolder">📂 Открыть папку</button>
+                <button class="btn btn-secondary btn-sm" id="btnVerifyResult">🛡 Проверить</button>
+              </div>
+            </div>
+            <div class="hidden" id="signFileResult">
+              <div class="result-ok">✔ Подпись создана</div>
+              <dl class="kv">
+                <dt>Файл подписи</dt><dd id="resSigPath">—</dd>
+                <dt>Номер подписи (SHA-256)</dt><dd><code id="resSigHash" class="mono"></code></dd>
+              </dl>
+              <div class="actions">
+                <button class="btn btn-secondary btn-sm" id="btnOpenSigFolder">📂 Открыть папку</button>
+                <button class="btn btn-secondary btn-sm" id="btnCopyHash">⧉ Копировать</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card hint">
+          <h3>Как это работает</h3>
+          <ul class="bullets">
+            <li>Штамп — точная копия Python-версии: заголовок, ФИО, дата/время UTC, отпечаток сертификата, QR-код на страницу проверки (если задан <code>verify_url</code>).</li>
+            <li>С меткой времени (<code>tsa_url</code>) подпись не «протухает» после истечения сертификата: B-T, B-LT (LTV) или B-LTA.</li>
+            <li>Перед подписанием документ сканируется на активное содержимое; при находке — отказ, если не включён флаг выше.</li>
+            <li>Каждое действие записывается в журнал с хеш-цепочкой (вкладка «Журнал»).</li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- ---------- Пакет ---------- -->
+      <section class="page" id="page-batch">
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-head"><h2>Пакетное подписание</h2></div>
+            <div class="dropzone" id="dzBatch">
+              <svg viewBox="0 0 24 24" class="dz-icon"><path d="M3 5h8l2 2h8v12H3V5z" fill="currentColor"/></svg>
+              <div class="dz-title">Перетащите папку с PDF</div>
+              <div class="dz-sub">или <span class="link">выберите папку</span> · результаты — в подпапку <code>signed/</code></div>
+            </div>
+            <div class="file-card hidden" id="batchCard">
+              <div class="fc-icon">DIR</div>
+              <div class="fc-body">
+                <div class="fc-name" id="batchName">—</div>
+                <div class="fc-meta" id="batchMeta">—</div>
+              </div>
+              <button class="icon-btn" id="batchClear" title="Убрать">✕</button>
+            </div>
+            <div class="opts">
+              <label class="check"><input type="checkbox" id="batchInvisible" /> <span>Невидимая подпись</span></label>
+              <label class="check"><input type="checkbox" id="batchAllowActive" /> <span>Не пропускать документы с активным содержимым</span></label>
+            </div>
+            <div class="actions">
+              <button class="btn btn-primary" id="btnBatch" disabled>Подписать все</button>
+            </div>
+            <div class="progress hidden" id="batchProgress"><div class="progress-bar" id="batchBar"></div><div class="progress-text" id="batchText">0 / 0</div></div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h2>Отчёт</h2><button class="btn btn-secondary btn-sm hidden" id="btnBatchOpen">📂 Открыть папку signed</button></div>
+            <div class="empty" id="batchEmpty"><div class="empty-icon">🗂</div><div>Список обработанных файлов появится здесь.</div></div>
+            <div class="hidden" id="batchSummary" class="summary"></div>
+            <div class="table-wrap"><table class="table hidden" id="batchTable"><thead><tr><th>Файл</th><th>Статус</th><th>Детали</th></tr></thead><tbody></tbody></table></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ---------- Проверка ---------- -->
+      <section class="page" id="page-verify">
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-head">
+              <h2>Проверить документ</h2>
+              <div class="seg" id="verifyMode">
+                <button class="seg-btn active" data-mode="pdf">PDF с подписью</button>
+                <button class="seg-btn" data-mode="sig">Файл + .sig</button>
+              </div>
+            </div>
+            <div id="verifyPdfPane">
+              <div class="dropzone" id="dzVerify">
+                <svg viewBox="0 0 24 24" class="dz-icon"><path d="M12 2l8 3v6c0 5-3.4 9.4-8 11-4.6-1.6-8-6-8-11V5l8-3z" fill="currentColor"/></svg>
+                <div class="dz-title">Перетащите подписанный PDF</div>
+                <div class="dz-sub">проверяется криптография, целостность, доверие и отзыв</div>
+              </div>
+              <div class="file-card hidden" id="verifyCard">
+                <div class="fc-icon">PDF</div>
+                <div class="fc-body"><div class="fc-name" id="verifyName">—</div><div class="fc-meta" id="verifyMeta">—</div></div>
+                <button class="icon-btn" id="verifyClear" title="Убрать">✕</button>
+              </div>
+              <div class="actions"><button class="btn btn-primary" id="btnVerify" disabled>Проверить</button></div>
+            </div>
+            <div id="verifySigPane" class="hidden">
+              <div class="dropzone" id="dzVerifySig">
+                <svg viewBox="0 0 24 24" class="dz-icon"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8l-6-6zm0 1.5V8h4.5L14 3.5z" fill="currentColor"/></svg>
+                <div class="dz-title">Перетащите файл и его .sig</div>
+                <div class="dz-sub">или выберите файл — подпись <code>имя.sig</code> подхватится рядом</div>
+              </div>
+              <div class="file-card hidden" id="verifySigCard">
+                <div class="fc-icon">SIG</div>
+                <div class="fc-body"><div class="fc-name" id="verifySigName">—</div><div class="fc-meta" id="verifySigMeta">—</div></div>
+                <button class="icon-btn" id="verifySigClear" title="Убрать">✕</button>
+              </div>
+              <div class="actions"><button class="btn btn-primary" id="btnVerifySig" disabled>Проверить подпись</button></div>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h2>Результат проверки</h2></div>
+            <div class="empty" id="verifyEmpty"><div class="empty-icon">🛡</div><div>Здесь появится вердикт по документу.</div></div>
+            <div id="verifyResult" class="hidden"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ---------- Сертификат ---------- -->
+      <section class="page" id="page-cert">
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-head"><h2>Мой сертификат</h2><span class="badge" id="certBadge">—</span></div>
+            <div class="empty" id="certEmpty">
+              <div class="empty-icon">🔐</div>
+              <div>Ключ ещё не создан. Создайте его справа — это займёт несколько секунд.</div>
+            </div>
+            <div class="hidden" id="certInfo">
+              <dl class="kv">
+                <dt>Владелец</dt><dd id="cCn">—</dd>
+                <dt>Организация</dt><dd id="cOrg">—</dd>
+                <dt>Серийный номер</dt><dd class="mono" id="cSerial">—</dd>
+                <dt>Действует</dt><dd id="cValid">—</dd>
+                <dt>Осталось</dt><dd id="cDays">—</dd>
+                <dt>Отпечаток SHA-256</dt><dd><code class="mono fp" id="cFp">—</code></dd>
+              </dl>
+              <div class="actions">
+                <button class="btn btn-secondary btn-sm" id="btnCopyFp">⧉ Копировать отпечаток</button>
+                <button class="btn btn-secondary btn-sm" id="btnOpenCertDir">📂 Папка сертификата</button>
+              </div>
+              <div class="note">Секретный ключ хранится только в <code>cert.pfx</code> (шифрование PBES2/AES-256, 400 000 итераций). Никому не передавайте этот файл. Процедура резервной копии и отзыва — в <code>docs/KEY_LIFECYCLE.md</code>.</div>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h2 id="genTitle">Создать ключ и сертификат</h2></div>
+            <div class="form">
+              <div class="field"><label>Пароль ключа</label><input type="password" id="genPw" autocomplete="new-password" placeholder="минимум 10 символов" /></div>
+              <div class="field"><label>Повторите пароль</label><input type="password" id="genPw2" autocomplete="new-password" /></div>
+              <div class="field-row">
+                <div class="field"><label>RSA, бит</label><select id="genBits"><option>2048</option><option selected>3072</option><option>4096</option></select></div>
+                <div class="field"><label>Срок, дней</label><input type="number" id="genDays" value="730" min="1" max="3650" /></div>
+              </div>
+              <div class="field"><label>Владелец (CN)</label><input type="text" id="genCn" placeholder="Фамилия Имя Отчество" /></div>
+              <div class="pw-warnings" id="genWarnings"></div>
+              <div class="actions">
+                <button class="btn btn-primary" id="btnGen">Создать ключ</button>
+              </div>
+              <div class="note" id="genNote">Старый сертификат не удаляется — он переносится в <code>cert_archive_&lt;дата&gt;/</code>, чтобы старые подписи продолжали проверяться.</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ---------- Журнал ---------- -->
+      <section class="page" id="page-journal">
+        <div class="card">
+          <div class="card-head">
+            <h2>Журнал действий</h2>
+            <div class="head-right">
+              <span class="badge" id="chainBadge">цепочка: —</span>
+              <button class="btn btn-secondary btn-sm" id="btnRefreshJournal">⟳ Обновить</button>
+              <button class="btn btn-secondary btn-sm" id="btnExportCsv">⇩ Экспорт CSV</button>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="table" id="journalTable">
+              <thead><tr><th>#</th><th>Время (UTC)</th><th>Действие</th><th>Объект</th><th>Результат</th></tr></thead>
+              <tbody id="journalBody"><tr><td colspan="5" class="muted">Загрузка…</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ---------- Настройки ---------- -->
+      <section class="page" id="page-settings">
+        <form class="grid-2" id="settingsForm" onsubmit="return false">
+          <div class="card">
+            <div class="card-head"><h2>Владелец</h2></div>
+            <div class="form">
+              <div class="field"><label>ФИО (Common Name) *</label><input type="text" name="common_name" /></div>
+              <div class="field-row">
+                <div class="field"><label>Должность</label><input type="text" name="title" /></div>
+                <div class="field"><label>Организация</label><input type="text" name="organization" /></div>
+              </div>
+              <div class="field-row">
+                <div class="field"><label>Подразделение</label><input type="text" name="unit" /></div>
+                <div class="field"><label>E-mail</label><input type="email" name="email" /></div>
+              </div>
+              <div class="field-row">
+                <div class="field"><label>Страна (2 буквы)</label><input type="text" name="country" maxlength="2" /></div>
+                <div class="field"><label>Регион</label><input type="text" name="region" /></div>
+                <div class="field"><label>Город</label><input type="text" name="city" /></div>
+              </div>
+              <div class="field-row">
+                <div class="field"><label>RSA, бит</label><select name="key_size"><option>2048</option><option>3072</option><option>4096</option></select></div>
+                <div class="field"><label>Срок сертификата, дней</label><input type="number" name="valid_days" min="1" max="3650" /></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head"><h2>Подпись</h2></div>
+            <div class="form">
+              <div class="field"><label>TSA (RFC 3161), URL</label><input type="text" name="tsa_url" placeholder="http://timestamp.digicert.com" /></div>
+              <div class="field"><label>Страница проверки (для QR в штампе)</label><input type="text" name="verify_url" placeholder="https://example.com/verify" /></div>
+              <div class="field"><label>Папка результатов</label><input type="text" name="output_dir" placeholder="пусто — рядом с документом" /></div>
+              <label class="check"><input type="checkbox" name="embed_validation_info" /> <span>Вкладывать LTV/DSS (B-LT) при наличии TSA</span></label>
+              <label class="check"><input type="checkbox" name="pades_lta" /> <span>Архивная подпись B-LTA (метка времени документа)</span></label>
+              <label class="check"><input type="checkbox" name="docmdp_no_changes" /> <span>DocMDP «без изменений» для первой подписи</span></label>
+              <label class="check"><input type="checkbox" name="invisible_signature" /> <span>Невидимая подпись по умолчанию</span></label>
+              <label class="check"><input type="checkbox" name="allow_active_content" /> <span>Не блокировать активное содержимое</span></label>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head"><h2>Штамп</h2></div>
+            <div class="form">
+              <div class="field"><label>Заголовок штампа</label><input type="text" name="stamp_header" /></div>
+              <div class="field-row">
+                <div class="field"><label>X</label><input type="number" name="stamp_box_0" min="0" /></div>
+                <div class="field"><label>Y</label><input type="number" name="stamp_box_1" min="0" /></div>
+                <div class="field"><label>Ширина</label><input type="number" name="stamp_box_2" min="10" /></div>
+                <div class="field"><label>Высота</label><input type="number" name="stamp_box_3" min="10" /></div>
+              </div>
+              <div class="field-row">
+                <div class="field"><label>Цвет текста и рамки</label><div class="color-row"><input type="color" name="stamp_color_pick" id="stampColorPick" /><input type="text" name="stamp_color" class="mono" /></div></div>
+                <div class="field"><label>Размер шрифта, pt</label><input type="number" name="stamp_font_size" min="4" max="48" /></div>
+                <div class="field"><label>Интерлиньяж, pt</label><input type="number" name="stamp_leading" min="4" max="96" /></div>
+              </div>
+              <div class="field"><label>Файл шрифта (TTF с кириллицей)</label><div class="color-row"><input type="text" name="font_path" placeholder="пусто — системный (Arial)" /><button type="button" class="btn btn-secondary btn-sm" id="btnPickFont">…</button></div></div>
+              <div class="stamp-preview"><div class="stamp-preview-label">Пример штампа (пропорции по stamp_box)</div><canvas id="stampCanvas" width="480" height="240"></canvas></div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head"><h2>Данные и сохранение</h2></div>
+            <div class="form">
+              <dl class="kv small">
+                <dt>Каталог данных</dt><dd class="mono" id="setDataDir">—</dd>
+                <dt>config.json</dt><dd class="mono" id="setConfigPath">—</dd>
+                <dt>audit.db</dt><dd class="mono" id="setAuditPath">—</dd>
+                <dt>trust/</dt><dd class="mono" id="setTrustDir">—</dd>
+                <dt>Защита памяти</dt><dd id="setPageLocked">—</dd>
+              </dl>
+              <div class="actions">
+                <button type="button" class="btn btn-primary" id="btnSaveSettings">Сохранить настройки</button>
+                <button type="button" class="btn btn-ghost" id="btnReloadSettings">Отменить изменения</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="btnOpenDataDir">📂 Открыть каталог данных</button>
+              </div>
+              <div class="note" id="saveMsg"></div>
+            </div>
+          </div>
+        </form>
+      </section>
+    </main>
+  </div>
+
+  <!-- ===================== Модальные окна ===================== -->
+  <div class="modal-backdrop hidden" id="pwModal">
+    <div class="modal">
+      <div class="modal-head"><h3>Пароль ключа подписи</h3></div>
+      <div class="modal-body">
+        <p class="muted">Пароль проверяется по <code>cert.pfx</code> и остаётся в защищённой памяти на <b>15 минут</b>. В файлах он не хранится.</p>
+        <div class="field"><input type="password" id="pwInput" placeholder="Пароль (пусто — если ключ без пароля)" autocomplete="current-password" /></div>
+        <div class="pw-error hidden" id="pwError"></div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-ghost" id="pwCancel">Отмена</button>
+        <button class="btn btn-primary" id="pwOk">Разблокировать</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-backdrop hidden" id="confirmModal">
+    <div class="modal">
+      <div class="modal-head"><h3 id="confirmTitle">Подтверждение</h3></div>
+      <div class="modal-body"><p id="confirmText"></p></div>
+      <div class="modal-foot">
+        <button class="btn btn-ghost" id="confirmNo">Отмена</button>
+        <button class="btn btn-primary" id="confirmYes">Да</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toasts" id="toasts"></div>
+  <div class="busy hidden" id="busy"><div class="spinner"></div><div id="busyText">Выполняется…</div></div>
+
+  <script src="app.js"></script>
+</body>
+</html>

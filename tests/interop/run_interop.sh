@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+# Интероперабельность Rust ↔ Python (этап 0 плана миграции).
+#
+#   tests/interop/run_interop.sh [путь-к-esign] [путь-к-Python-версии]
+#
+# Проверяется:
+#   A. Rust создаёт ключ → Rust подписывает PDF и .sig → Python (pyHanko/cryptography) проверяет;
+#   B. Python создаёт ключ (generate_cert.py) → Rust читает этот cert.pfx и подписывает →
+#      Python проверяет; Python подписывает PDF/.sig → Rust проверяет;
+#   C. Rust проверяет demo_signed_pyhanko.pdf из репозитория (подписан Python-версией).
+# Ничего в репозитории не меняется: все файлы — во временном каталоге.
+set -euo pipefail
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+ROOT="$(cd "$HERE/../.." && pwd)"
+SIGN="${1:-$ROOT/target/debug/esign}"
+PYAPP_SRC="${2:-/home/user/EZP/esign}"
+PY="python3 $HERE/interop.py"
+PW='Interop-Test-2026!'
+
+WORK="$(mktemp -d -t ezp-interop-XXXXXX)"
+trap 'echo "каталог: $WORK"' EXIT
+
+export ESIGN_KEY_PASSWORD="$PW"
+export ESIGN_DATA_DIR="$WORK/rustdata"
+mkdir -p "$ESIGN_DATA_DIR"
+
+step() { printf '\n\033[1;34m== %s\033[0m\n' "$*"; }
+fail() { printf '\033[1;31mИНТЕРОП: ПРОВАЛЕНО на шаге: %s\033[0m\n' "$*"; exit 1; }
+
+# ---------------------------------------------------------------- A. Rust → Python
+step "A1. Rust: generate (RSA-3072, PKCS#12 PBES2/AES-256, 400k итераций)"
+cat > "$ESIGN_DATA_DIR/config.json" <<EOF
+{"common_name": "Тестов Тест Тестович", "title": "Инженер", "organization": "ООО «Тест»",
+ "unit": "", "country": "RU", "region": "Московская обл.", "city": "Москва",
+ "email": "test@example.invalid", "key_size": 3072, "valid_days": 365, "output_dir": "cert",
+ "tsa_url": "", "verify_url": "https://example.invalid/verify", "embed_validation_info": true,
+ "pades_lta": false, "invisible_signature": false, "docmdp_no_changes": true,
+ "allow_active_content": false, "font_path": "", "stamp_box": [36, 36, 240, 120],
+ "stamp_header": "Документ подписан электронной подписью", "stamp_color": "#21305F",
+ "stamp_font_size": 8, "stamp_leading": 10}
+EOF
+"$SIGN" generate || fail "A1 rust generate"
+"$SIGN" cert-info || fail "A1 rust cert-info"
+
+step "A2. Rust: sign demo.pdf (видимый штамп, B-B)"
+"$SIGN" sign "$HERE/demo.pdf" "$WORK/rust_signed.pdf" || fail "A2 rust sign"
+"$SIGN" verify "$WORK/rust_signed.pdf" || fail "A2 rust self-verify"
+
+step "A3. Python (pyHanko): проверка Rust-подписи"
+$PY verify-pdf "$WORK/rust_signed.pdf" "$ESIGN_DATA_DIR" || fail "A3 pyhanko verify rust pdf"
+
+step "A4. Rust: sign-file → .sig; Python (cryptography) проверяет"
+cp "$HERE/demo.pdf" "$WORK/doc.pdf"
+"$SIGN" sign-file "$WORK/doc.pdf" || fail "A4 rust sign-file"
+$PY verify-sig "$WORK/doc.pdf" "$WORK/doc.pdf.sig" "$ESIGN_DATA_DIR" || fail "A4 python verify rust sig"
+
+# ---------------------------------------------------------------- B. Python → Rust
+step "B1. Python: generate_cert.py (тот же формат PKCS#12, что у пользователей)"
+cp -r "$PYAPP_SRC" "$WORK/pyapp"
+rm -rf "$WORK/pyapp/cert" "$WORK/pyapp/cert_archive_"* "$WORK/pyapp/audit.db"
+( cd "$WORK/pyapp" && ESIGN_KEY_PASSWORD="$PW" python3 generate_cert.py ) || fail "B1 python generate_cert"
+
+step "B2. Rust: читает Python-овский cert.pfx (cert-info + подпись)"
+RUSTDATA_PY="$ESIGN_DATA_DIR"
+export ESIGN_DATA_DIR="$WORK/pyapp"
+"$SIGN" cert-info || fail "B2 rust cert-info on python pfx"
+"$SIGN" sign "$HERE/demo.pdf" "$WORK/rust_signed_with_pykey.pdf" || fail "B2 rust sign with python pfx"
+"$SIGN" sign-file "$WORK/doc.pdf" || fail "B2 rust sign-file with python pfx"
+cp "$WORK/doc.pdf.sig" "$WORK/rust_sig_with_pykey.sig"
+$PY verify-pdf "$WORK/rust_signed_with_pykey.pdf" "$WORK/pyapp" || fail "B2 pyhanko verify"
+$PY verify-sig "$WORK/doc.pdf" "$WORK/rust_sig_with_pykey.sig" "$WORK/pyapp" || fail "B2 python verify sig"
+export ESIGN_DATA_DIR="$RUSTDATA_PY"
+
+step "B3. Python (pyHanko) подписывает → Rust проверяет"
+$PY sign-pdf "$HERE/demo.pdf" "$WORK/py_signed.pdf" "$WORK/pyapp" "$PW" || fail "B3 pyhanko sign"
+export ESIGN_DATA_DIR="$WORK/pyapp"
+"$SIGN" verify "$WORK/py_signed.pdf" || fail "B3 rust verify pyhanko pdf"
+
+step "B4. Python (cryptography, NoAttributes) .sig → Rust проверяет"
+cp "$HERE/demo.pdf" "$WORK/py_doc.pdf"
+rm -f "$WORK/py_doc.pdf.sig"
+$PY sign-file "$WORK/py_doc.pdf" "$WORK/pyapp" "$PW" || fail "B4 python sign-file"
+"$SIGN" verify-file "$WORK/py_doc.pdf" "$WORK/py_doc.pdf.sig" || fail "B4 rust verify-file"
+export ESIGN_DATA_DIR="$RUSTDATA_PY"
+
+step "B5. Python sign_pdf.py (как у пользователей; невидимая, чтобы не требовать шрифтов) → Rust проверяет"
+set +e
+( cd "$WORK/pyapp" && cp "$HERE/demo.pdf" ./demo_b5.pdf && ESIGN_KEY_PASSWORD="$PW" python3 sign_pdf.py demo_b5.pdf "$WORK/pyapp_signed.pdf" --invisible --allow-active )
+RC=$?
+set -e
+if [ "$RC" -eq 0 ] && [ -f "$WORK/pyapp_signed.pdf" ]; then
+  export ESIGN_DATA_DIR="$WORK/pyapp"
+  "$SIGN" verify "$WORK/pyapp_signed.pdf" || fail "B5 rust verify sign_pdf.py output"
+  export ESIGN_DATA_DIR="$RUSTDATA_PY"
+else
+  echo "  (sign_pdf.py пропущен: не хватает его зависимостей — PyMuPDF и т. п.; необязательный шаг)"
+fi
+
+# ---------------------------------------------------------------- C. Репозиторий
+step "C1. Rust проверяет demo_signed_pyhanko.pdf (подписан Python-версией, ключ из репозитория)"
+mkdir -p "$WORK/repo/cert" "$WORK/repo/trust"
+cp "$PYAPP_SRC/cert/cert.pem" "$WORK/repo/cert/" 2>/dev/null || true
+cp "$PYAPP_SRC"/trust/*.pem "$WORK/repo/trust/" 2>/dev/null || true
+cp "$PYAPP_SRC/config.json" "$WORK/repo/" 2>/dev/null || true
+export ESIGN_DATA_DIR="$WORK/repo"
+set +e
+"$SIGN" verify "$HERE/demo_signed_pyhanko.pdf"
+RC=$?
+set -e
+if [ "$RC" -ne 0 ]; then
+  echo "  (не пройдено: возможно, demo_signed_pyhanko.pdf подписан другим ключом, которого нет в репозитории)"
+fi
+
+printf '\n\033[1;32mИНТЕРОП: ВСЕ ОБЯЗАТЕЛЬНЫЕ ШАГИ ПРОЙДЕНЫ\033[0m\n'

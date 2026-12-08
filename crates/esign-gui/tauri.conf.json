@@ -49,22 +49,13 @@
           "Russian",
           "English"
         ]
-      },
-      "fileAssociations": [
-        {
-          "ext": "pdf",
-          "name": "PDF-документ",
-          "role": "Sign"
-        }
-      ]
+      }
     },
     "fileAssociations": [
       {
-        "ext": [
-          "pdf"
-        ],
+        "ext": "pdf",
         "name": "PDF-документ",
-        "description": "Документ PDF — подписать или проверить"
+        "role": "Sign"
       }
     ]
   }

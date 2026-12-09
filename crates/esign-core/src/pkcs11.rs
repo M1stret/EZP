@@ -737,6 +737,29 @@ fn parse_rsa_public_key(der: &[u8]) -> Result<(Vec<u8>, Vec<u8>)> {
 mod tests {
     use super::*;
 
+    /// Самоподписанный сертификат (фикстура, сгенерирована OpenSSL).
+    const FIXTURE_CERT_PEM: &str = concat!(
+            "-----BEGIN CERTIFICATE-----\n",
+            "MIIDITCCAgmgAwIBAgIUWqEGUyQpVdlR2y5sOoRLF+01LEIwDQYJKoZIhvcNAQEL\n",
+            "BQAwIDEeMBwGA1UEAwwVZXpwLXVuaXQtdGVzdC1maXh0dXJlMB4XDTI2MTIwOTA2\n",
+            "MTgxNVoXDTM2MTIwNjA2MTgxNVowIDEeMBwGA1UEAwwVZXpwLXVuaXQtdGVzdC1m\n",
+            "aXh0dXJlMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEArOH7gm33LIUE\n",
+            "9JKQ4BCdcOiPzaeGXoUMTT7TIKca7Nh4JH12+nKPtNrbJl/w8cH/TqO8c7t24mqS\n",
+            "/LzvYvo3fEFM+TF0asm2RnQ8W9TFj7Dm2qS6AF/oUaKOUEK9U+tnbL0LdGh3FSk3\n",
+            "gri+QoakxC28r7OaVZDyoHy9ptzK6vmy6gvT/1ciCP0oVVPdz9dE4bgD+zLQ+xW3\n",
+            "gwzDojRfhE25NqVsZJzxoUb8QPo2UXP/Qu80Bo6XPfDaLq48Z13RKbTPToc/DO+6\n",
+            "tq8RyjAb+aaO0zxlqVuHjU4DN8F4Z0HHOTft7hHOncPCAmrUfCG86CyADQ/RBXFB\n",
+            "8q4OWrE7/QIDAQABo1MwUTAdBgNVHQ4EFgQUk/MgJWuJfhh3Qbx3FdZot89fyS0w\n",
+            "HwYDVR0jBBgwFoAUk/MgJWuJfhh3Qbx3FdZot89fyS0wDwYDVR0TAQH/BAUwAwEB\n",
+            "/zANBgkqhkiG9w0BAQsFAAOCAQEAgWLkp0YWMBBElLNc5/uVNAeJtBpVqDiwBTtA\n",
+            "kLaYrJatYf34Hf57buAbjOFg51zj8Xk3zWuyq+G4BQj78rwSWuPGGRH0yIE5pC0w\n",
+            "cr+NnCKEBdkY/NSRyCE7RAp9UC4uyXahw7FSwoKK3eHFDErP8SDdiEnM5tldeuUo\n",
+            "WSqs/aS+hHlyA/jxvQHb6bslF3iXLgFFCCjckSaYC9uZX27JpQ//V7RXt9vDp8mF\n",
+            "LFXvJV/iaJb0lUcIbUtgF0wQcvKARTRlguSvYBUef1RQzthocmGQyzPLin4OnKsY\n",
+            "qOfgBtdPgMqD+JliI/OibvUslnwc2elSUCN+i5p7PhSEG23zPQ==\n",
+            "-----END CERTIFICATE-----\n",
+    );
+
     #[test]
     fn ecdsa_raw_to_der_passthrough_rsa() {
         let raw = b"\x01\x02\x03\x04";
@@ -768,47 +791,7 @@ mod tests {
 
     #[test]
     fn parse_cert_file_pem_chain() {
-        // Настоящий самоподписанный сертификат (фикстура, сгенерирована OpenSSL).
-        let pem = concat!(
-            "-----BEGIN CERTIFICATE-----\n",
-            "MIIDITCCAgmgAwIBAgIUWqEGUyQpVdlR2y5sOoRLF+01LEIwDQYJKoZIhvcNAQEL\n",
-            "BQAwIDEeMBwGA1UEAwwVZXpwLXVuaXQtdGVzdC1maXh0dXJlMB4XDTI2MTIwOTA2\n",
-            "MTgxNVoXDTM2MTIwNjA2MTgxNVowIDEeMBwGA1UEAwwVZXpwLXVuaXQtdGVzdC1m\n",
-            "aXh0dXJlMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEArOH7gm33LIUE\n",
-            "9JKQ4BCdcOiPzaeGXoUMTT7TIKca7Nh4JH12+nKPtNrbJl/w8cH/TqO8c7t24mqS\n",
-            "/LzvYvo3fEFM+TF0asm2RnQ8W9TFj7Dm2qS6AF/oUaKOUEK9U+tnbL0LdGh3FSk3\n",
-            "gri+QoakxC28r7OaVZDyoHy9ptzK6vmy6gvT/1ciCP0oVVPdz9dE4bgD+zLQ+xW3\n",
-            "gwzDojRfhE25NqVsZJzxoUb8QPo2UXP/Qu80Bo6XPfDaLq48Z13RKbTPToc/DO+6\n",
-            "tq8RyjAb+aaO0zxlqVuHjU4DN8F4Z0HHOTft7hHOncPCAmrUfCG86CyADQ/RBXFB\n",
-            "8q4OWrE7/QIDAQABo1MwUTAdBgNVHQ4EFgQUk/MgJWuJfhh3Qbx3FdZot89fyS0w\n",
-            "HwYDVR0jBBgwFoAUk/MgJWuJfhh3Qbx3FdZot89fyS0wDwYDVR0TAQH/BAUwAwEB\n",
-            "/zANBgkqhkiG9w0BAQsFAAOCAQEAgWLkp0YWMBBElLNc5/uVNAeJtBpVqDiwBTtA\n",
-            "kLaYrJatYf34Hf57buAbjOFg51zj8Xk3zWuyq+G4BQj78rwSWuPGGRH0yIE5pC0w\n",
-            "cr+NnCKEBdkY/NSRyCE7RAp9UC4uyXahw7FSwoKK3eHFDErP8SDdiEnM5tldeuUo\n",
-            "WSqs/aS+hHlyA/jxvQHb6bslF3iXLgFFCCjckSaYC9uZX27JpQ//V7RXt9vDp8mF\n",
-            "LFXvJV/iaJb0lUcIbUtgF0wQcvKARTRlguSvYBUef1RQzthocmGQyzPLin4OnKsY\n",
-            "qOfgBtdPgMqD+JliI/OibvUslnwc2elSUCN+i5p7PhSEG23zPQ==\n",
-            "-----END CERTIFICATE-----\n",
-            "-----BEGIN CERTIFICATE-----\n",
-            "MIIDITCCAgmgAwIBAgIUWqEGUyQpVdlR2y5sOoRLF+01LEIwDQYJKoZIhvcNAQEL\n",
-            "BQAwIDEeMBwGA1UEAwwVZXpwLXVuaXQtdGVzdC1maXh0dXJlMB4XDTI2MTIwOTA2\n",
-            "MTgxNVoXDTM2MTIwNjA2MTgxNVowIDEeMBwGA1UEAwwVZXpwLXVuaXQtdGVzdC1m\n",
-            "aXh0dXJlMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEArOH7gm33LIUE\n",
-            "9JKQ4BCdcOiPzaeGXoUMTT7TIKca7Nh4JH12+nKPtNrbJl/w8cH/TqO8c7t24mqS\n",
-            "/LzvYvo3fEFM+TF0asm2RnQ8W9TFj7Dm2qS6AF/oUaKOUEK9U+tnbL0LdGh3FSk3\n",
-            "gri+QoakxC28r7OaVZDyoHy9ptzK6vmy6gvT/1ciCP0oVVPdz9dE4bgD+zLQ+xW3\n",
-            "gwzDojRfhE25NqVsZJzxoUb8QPo2UXP/Qu80Bo6XPfDaLq48Z13RKbTPToc/DO+6\n",
-            "tq8RyjAb+aaO0zxlqVuHjU4DN8F4Z0HHOTft7hHOncPCAmrUfCG86CyADQ/RBXFB\n",
-            "8q4OWrE7/QIDAQABo1MwUTAdBgNVHQ4EFgQUk/MgJWuJfhh3Qbx3FdZot89fyS0w\n",
-            "HwYDVR0jBBgwFoAUk/MgJWuJfhh3Qbx3FdZot89fyS0wDwYDVR0TAQH/BAUwAwEB\n",
-            "/zANBgkqhkiG9w0BAQsFAAOCAQEAgWLkp0YWMBBElLNc5/uVNAeJtBpVqDiwBTtA\n",
-            "kLaYrJatYf34Hf57buAbjOFg51zj8Xk3zWuyq+G4BQj78rwSWuPGGRH0yIE5pC0w\n",
-            "cr+NnCKEBdkY/NSRyCE7RAp9UC4uyXahw7FSwoKK3eHFDErP8SDdiEnM5tldeuUo\n",
-            "WSqs/aS+hHlyA/jxvQHb6bslF3iXLgFFCCjckSaYC9uZX27JpQ//V7RXt9vDp8mF\n",
-            "LFXvJV/iaJb0lUcIbUtgF0wQcvKARTRlguSvYBUef1RQzthocmGQyzPLin4OnKsY\n",
-            "qOfgBtdPgMqD+JliI/OibvUslnwc2elSUCN+i5p7PhSEG23zPQ==\n",
-            "-----END CERTIFICATE-----\n"
-        );
+        let pem = format!("{FIXTURE_CERT_PEM}{FIXTURE_CERT_PEM}");
         let ders = parse_cert_file(pem.as_bytes()).unwrap();
         assert_eq!(ders.len(), 2);
         for d in &ders {
@@ -819,27 +802,7 @@ mod tests {
     #[test]
     fn parse_cert_file_der_single() {
         // DER напрямую: тот же сертификат-фикстура, извлечённый из PEM.
-        let pem_text = concat!(
-            "-----BEGIN CERTIFICATE-----\n",
-            "MIIDITCCAgmgAwIBAgIUWqEGUyQpVdlR2y5sOoRLF+01LEIwDQYJKoZIhvcNAQEL\n",
-            "BQAwIDEeMBwGA1UEAwwVZXpwLXVuaXQtdGVzdC1maXh0dXJlMB4XDTI2MTIwOTA2\n",
-            "MTgxNVoXDTM2MTIwNjA2MTgxNVowIDEeMBwGA1UEAwwVZXpwLXVuaXQtdGVzdC1m\n",
-            "aXh0dXJlMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEArOH7gm33LIUE\n",
-            "9JKQ4BCdcOiPzaeGXoUMTT7TIKca7Nh4JH12+nKPtNrbJl/w8cH/TqO8c7t24mqS\n",
-            "/LzvYvo3fEFM+TF0asm2RnQ8W9TFj7Dm2qS6AF/oUaKOUEK9U+tnbL0LdGh3FSk3\n",
-            "gri+QoakxC28r7OaVZDyoHy9ptzK6vmy6gvT/1ciCP0oVVPdz9dE4bgD+zLQ+xW3\n",
-            "gwzDojRfhE25NqVsZJzxoUb8QPo2UXP/Qu80Bo6XPfDaLq48Z13RKbTPToc/DO+6\n",
-            "tq8RyjAb+aaO0zxlqVuHjU4DN8F4Z0HHOTft7hHOncPCAmrUfCG86CyADQ/RBXFB\n",
-            "8q4OWrE7/QIDAQABo1MwUTAdBgNVHQ4EFgQUk/MgJWuJfhh3Qbx3FdZot89fyS0w\n",
-            "HwYDVR0jBBgwFoAUk/MgJWuJfhh3Qbx3FdZot89fyS0wDwYDVR0TAQH/BAUwAwEB\n",
-            "/zANBgkqhkiG9w0BAQsFAAOCAQEAgWLkp0YWMBBElLNc5/uVNAeJtBpVqDiwBTtA\n",
-            "kLaYrJatYf34Hf57buAbjOFg51zj8Xk3zWuyq+G4BQj78rwSWuPGGRH0yIE5pC0w\n",
-            "cr+NnCKEBdkY/NSRyCE7RAp9UC4uyXahw7FSwoKK3eHFDErP8SDdiEnM5tldeuUo\n",
-            "WSqs/aS+hHlyA/jxvQHb6bslF3iXLgFFCCjckSaYC9uZX27JpQ//V7RXt9vDp8mF\n",
-            "LFXvJV/iaJb0lUcIbUtgF0wQcvKARTRlguSvYBUef1RQzthocmGQyzPLin4OnKsY\n",
-            "qOfgBtdPgMqD+JliI/OibvUslnwc2elSUCN+i5p7PhSEG23zPQ==\n",
-            "-----END CERTIFICATE-----\n"
-        );
+        let pem_text = FIXTURE_CERT_PEM;
         let der_bytes = pem::parse_many(pem_text)
             .expect("фикстура декодируется")
             .into_iter()

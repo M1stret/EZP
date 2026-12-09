@@ -5,7 +5,8 @@
     python3 interop.py verify-pdf  <pdf> <data_dir>
     python3 interop.py verify-sig  <file> <file.sig> <data_dir>
     python3 interop.py sign-pdf    <in.pdf> <out.pdf> <data_dir> <password>
-    python3 sign-file  <file> <data_dir> <password>
+    python3 interop.py sign-file   <file> <data_dir> <password>
+    python3 interop.py gen-ec      <data_dir> <password>   # EC P-256 приложение: cert/cert.pem + cert.pfx
 
 `data_dir` — каталог с cert/cert.pem, cert/cert.pfx и trust/*.pem
 (тот же формат, что у Python-версии и у Rust-версии).
@@ -133,6 +134,40 @@ def cmd_verify_sig(target: Path, sig_path: Path, data_dir: Path) -> int:
     return 0 if ok and trusted else 2
 
 
+def cmd_gen_ec(data_dir: Path, password: str) -> int:
+    """EC P-256 самоподписанный сертификат + cert.pfx (для интеропа ECDSA)."""
+    import datetime
+    from cryptography.x509.oid import NameOID
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    cert_dir_ = data_dir / "cert"
+    cert_dir_.mkdir(parents=True, exist_ok=True)
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([
+        x509.NameAttribute(NameOID.COMMON_NAME, "Тестов Тест Тестович (EC interop)"),
+        x509.NameAttribute(NameOID.ORGANIZATION_NAME, "ООО «Тест»"),
+        x509.NameAttribute(NameOID.COUNTRY_NAME, "RU"),
+    ])
+    now = datetime.datetime.now(datetime.timezone.utc)
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(name).issuer_name(name).public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - datetime.timedelta(days=1))
+        .not_valid_after(now + datetime.timedelta(days=365))
+        .sign(key, hashes.SHA256())
+    )
+    (cert_dir_ / "cert.pem").write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    (cert_dir_ / "cert.pfx").write_bytes(
+        serialization.pkcs12.serialize_key_and_certificates(
+            name=b"interop-ec", key=key, cert=cert, cas=None,
+            encryption_algorithm=serialization.BestAvailableEncryption(password.encode() or None),
+        )
+    )
+    print("EC_APP_OK:", cert_dir_)
+    return 0
+
+
 def cmd_sign_pdf(src: Path, dst: Path, data_dir: Path, password: str) -> int:
     from pyhanko.pdf_utils.incremental_writer import IncrementalPdfFileWriter
     from pyhanko.sign import signers
@@ -210,6 +245,8 @@ def main(argv):
         return cmd_sign_pdf_variant(Path(args[0]), Path(args[1]), Path(args[2]), args[3], args[4])
     if cmd == "sign-file" and len(args) == 3:
         return cmd_sign_file(Path(args[0]), Path(args[1]), args[2])
+    if cmd == "gen-ec" and len(args) == 2:
+        return cmd_gen_ec(Path(args[0]), args[1])
     print("неверные аргументы\n" + __doc__)
     return 1
 

@@ -105,7 +105,8 @@ esign sign-file док.docx --token /путь/к/eTPKCS11.dll --key-label Мой
 
 PIN берётся из `ESIGN_TOKEN_PIN` или интерактивно (в аргументы не передаётся).
 Поддерживаются RSA (PKCS#1 v1.5, SHA-256/384) и ECDSA (P-256/P-384); ГОСТ нет.
-Полная инструкция: [docs/pkcs11.md](docs/pkcs11.md).
+Полная инструкция: [docs/pkcs11.md](docs/pkcs11.md) — включая раздел
+«Доверие к токенному сертификату (развёртывание)» для раздачи на рабочие машины.
 
 Пароль: `ESIGN_KEY_PASSWORD`, stdin (одной строкой) или интерактивный ввод без эха.
 Каталог данных: `%APPDATA%\ESign` (Windows), `~/.esign` (Linux/macOS) или переменная `ESIGN_DATA_DIR`.

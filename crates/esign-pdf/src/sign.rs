@@ -20,6 +20,32 @@ pub struct SignResult {
     pub pades: String,
 }
 
+/// Сколько подписей (`/Type /Sig` или `/DocTimeStamp`) уже есть в PDF.
+/// Публичная — для GUI (бейдж «в документе уже есть N подписей»).
+pub fn count_signatures(path: &std::path::Path) -> crate::Result<usize> {
+    let bytes = std::fs::read(path)?;
+    Ok(count_existing_signatures(&bytes))
+}
+
+/// Сколько словарей подписи (`/Type /Sig`) уже есть в документе.
+/// Нужно, чтобы DocMDP применялся только к первой (сертифицирующей) подписи.
+fn count_existing_signatures(bytes: &[u8]) -> usize {
+    lopdf::Document::load_mem(bytes)
+        .map(|doc| {
+            doc.objects
+                .values()
+                .filter(|o| {
+                    o.as_dict()
+                        .ok()
+                        .and_then(|d| d.get(b"Type").ok())
+                        .and_then(|t| t.as_name().ok().map(|n| n == b"Sig" || n == b"DocTimeStamp"))
+                        .unwrap_or(false)
+                })
+                .count()
+        })
+        .unwrap_or(0)
+}
+
 /// Подписать `src` → `dst`. `password` — пароль ключа (из `SecretHolder`).
 /// `invisible` — без штампа. `allow_active` — разрешить активное содержимое.
 pub fn sign_one(
@@ -65,6 +91,18 @@ pub fn sign_one(
         Some(build_appearance(cfg, src)?)
     };
 
+    let prior_sigs = std::fs::read(src).ok().map(|b| count_existing_signatures(&b)).unwrap_or(0);
+    let docmdp = if cfg.docmdp_no_changes && prior_sigs == 0 {
+        Some(1u8)
+    } else {
+        if cfg.docmdp_no_changes && prior_sigs > 0 {
+            eprintln!(
+                "примечание: в документе уже {prior_sigs} подпис(и/ей) — DocMDP применяется только первой, сертифицирующей"
+            );
+        }
+        None
+    };
+
     let opts = SignOptions {
         signature_capacity: 16384,
         reason: None,
@@ -79,6 +117,7 @@ pub fn sign_one(
         appearance,
         tsa_url: if tsa_url.is_empty() { None } else { Some(tsa_url.clone()) },
         pades_level,
+        docmdp,
     };
 
     pdf_signer::sign_pdf_file(src, dst, &pfx, pw, &opts)
@@ -93,7 +132,7 @@ pub fn sign_one(
             &dst.to_string_lossy(),
             &sig_hash,
             "ok",
-            &format!("invisible={invisible} tsa={} pades={pades_name}", !tsa_url.is_empty()),
+            &format!("invisible={invisible} tsa={} pades={pades_name} docmdp={}", !tsa_url.is_empty(), docmdp.map(|_| "P1").unwrap_or("нет")),
             Some(cfg),
         );
     }

@@ -9,7 +9,7 @@ description = "Подпись и проверка PDF (PAdES) для EZP: шта
 esign-core = { path = "../esign-core" }
 thiserror.workspace = true
 serde.workspace = true
-pdf_signer = { version = "0.3", features = ["https"] }
+pdf_signer = { version = "0.3.3", path = "../../third_party/pdf_signer", features = ["https"] }
 lopdf = "0.36"
 qrcode = { version = "0.14", default-features = false }
 ab_glyph = "0.2"

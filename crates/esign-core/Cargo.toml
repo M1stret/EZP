@@ -30,6 +30,7 @@ keystore-pkcs12 = "1.0"
 pem = "3.0"
 base64 = "0.22"
 time = "0.3"
+ureq = { version = "3", default-features = false, features = ["rustls", "gzip"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

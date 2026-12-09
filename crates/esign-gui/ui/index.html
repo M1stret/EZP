@@ -57,6 +57,11 @@
         <button class="nav-item" data-page="settings"><svg class="icon"><use href="#i-sliders"/></svg><span>Настройки</span></button>
       </nav>
 
+      <div class="recent hidden" id="recentBlock">
+        <div class="recent-title">Недавние</div>
+        <div class="recent-list" id="recentList"></div>
+      </div>
+
       <div class="sidebar-footer">
         <div class="keybox" id="lockCard">
           <div class="keybox-top">
@@ -74,7 +79,13 @@
 
     <!-- ===================== Основная область ===================== -->
     <main class="main">
-      <header class="headerbar">
+      <div class="update-banner hidden" id="updateBanner" role="status">
+      <svg class="icon"><use href="#i-download"/></svg>
+      <span class="update-text" id="updateText">Доступна новая версия</span>
+      <button type="button" class="btn small suggested" id="updateOpenBtn">Открыть релиз</button>
+      <button type="button" class="icon-btn" id="updateDismissBtn" title="Скрыть"><svg class="icon"><use href="#i-close"/></svg></button>
+    </div>
+          <header class="headerbar">
         <h1 id="pageTitle">Подписание</h1>
         <div class="header-right">
           <span class="pill" id="ttlPill">Ключ не разблокирован</span>
@@ -116,6 +127,7 @@
                 </div>
                 <button class="icon-btn" id="signFileClear" title="Убрать"><svg class="icon"><use href="#i-close"/></svg></button>
               </div>
+              <p class="note hidden" id="signExistingSigs"></p>
 
               <h3 class="group-title">Параметры</h3>
               <div class="rows">
@@ -378,6 +390,14 @@
       <!-- ---------- Настройки ---------- -->
       <section class="page" id="page-settings">
         <form class="grid-2" id="settingsForm">
+          <div class="profile-bar">
+            <svg class="icon"><use href="#i-sliders"/></svg>
+            <label class="profile-label" for="profileSelect">Профиль</label>
+            <select id="profileSelect" class="profile-select"><option value="">— без профиля —</option></select>
+            <input type="text" id="profileName" class="profile-name" placeholder="Имя нового профиля" maxlength="64" />
+            <button type="button" class="btn flat small" id="btnProfileSave">Сохранить текущие…</button>
+            <button type="button" class="btn flat small" id="btnProfileDelete" title="Удалить выбранный профиль">Удалить</button>
+          </div>
           <div class="stack">
             <div class="card">
               <h2 class="card-title">Владелец</h2>
@@ -409,13 +429,26 @@
                 <div class="field"><label>TSA (RFC 3161), адрес</label><input type="text" name="tsa_url" placeholder="http://timestamp.digicert.com" /></div>
                 <div class="field"><label>Страница проверки (для QR в штампе)</label><input type="text" name="verify_url" placeholder="https://example.com/verify" /></div>
                 <div class="field"><label>Папка результатов</label><input type="text" name="output_dir" placeholder="cert" /></div>
+                <div class="field"><label>Уровень подписи (PAdES)</label>
+                  <select id="padesLevelSelect">
+                    <option value="simple">Простая</option>
+                    <option value="timestamp">С меткой времени (B-T)</option>
+                    <option value="lta">Долгоживущая (LTA)</option>
+                  </select>
+                  <p class="note inline" id="padesLevelHint">B-T и LTA требуют TSA-адрес выше. Без TSA подпись останется B-B.</p>
+                </div>
                 <div class="rows">
-                  <label class="row"><span class="row-text"><span class="row-title">Вкладывать LTV/DSS (B-LT)</span><span class="row-sub">При наличии TSA</span></span><input type="checkbox" class="switch" name="embed_validation_info" /></label>
-                  <label class="row"><span class="row-text"><span class="row-title">Архивная подпись B-LTA</span><span class="row-sub">Метка времени для всего документа</span></span><input type="checkbox" class="switch" name="pades_lta" /></label>
-                  <label class="row"><span class="row-text"><span class="row-title">DocMDP «без изменений»</span><span class="row-sub">Для первой подписи; пока не применяется ядром</span></span><input type="checkbox" class="switch" name="docmdp_no_changes" /></label>
+                  <label class="row"><span class="row-text"><span class="row-title">DocMDP «без изменений»</span><span class="row-sub">Первая подпись запрещает любые изменения документа</span></span><input type="checkbox" class="switch" name="docmdp_no_changes" /></label>
                   <label class="row"><span class="row-text"><span class="row-title">Невидимая подпись по умолчанию</span></span><input type="checkbox" class="switch" name="invisible_signature" /></label>
                   <label class="row"><span class="row-text"><span class="row-title">Не блокировать активное содержимое</span></span><input type="checkbox" class="switch" name="allow_active_content" /></label>
                 </div>
+                <details class="advanced">
+                  <summary>Дополнительно: точные флаги PAdES</summary>
+                  <div class="rows inset">
+                    <label class="row"><span class="row-text"><span class="row-title">Вкладывать LTV/DSS (B-LT)</span><span class="row-sub">Данные проверки отзыва в DSS; при наличии TSA</span></span><input type="checkbox" class="switch" name="embed_validation_info" /></label>
+                    <label class="row"><span class="row-text"><span class="row-title">Архивная метка B-LTA</span><span class="row-sub">Метка времени на весь документ поверх B-LT</span></span><input type="checkbox" class="switch" name="pades_lta" /></label>
+                  </div>
+                </details>
               </div>
             </div>
           </div>
@@ -459,15 +492,19 @@
                   <label class="row"><span class="row-text"><span class="row-title">Высота подстраивается под текст</span><span class="row-sub">Иначе — ровно «Высота» из размеров штампа ниже</span></span><input type="checkbox" class="switch" name="stamp_auto_height" /></label>
                 </div>
 
-                <div class="field"><label>Размер и положение, pt</label>
-                  <div class="field-row four">
-                    <div class="field"><label>X</label><input type="number" name="stamp_box_0" min="0" /></div>
-                    <div class="field"><label>Y</label><input type="number" name="stamp_box_1" min="0" /></div>
-                    <div class="field"><label>Ширина</label><input type="number" name="stamp_box_2" min="10" /></div>
-                    <div class="field"><label>Высота</label><input type="number" name="stamp_box_3" min="10" /></div>
-                  </div>
-                  <p class="note inline">Y — от нижнего края страницы (как в PDF). Точные значения можно не считать руками:</p>
+                <div class="field"><label>Размер и положение</label>
                   <div class="actions" style="margin-top:4px"><button type="button" class="btn" id="btnPlace"><svg class="icon"><use href="#i-image"/></svg>Расположить на странице мышью…</button></div>
+                  <p class="note inline">Рекомендуемый способ: перетащите штамп мышью прямо на странице.</p>
+                  <details class="advanced">
+                    <summary>Точные значения (pt)</summary>
+                    <div class="field-row four">
+                      <div class="field"><label>X</label><input type="number" name="stamp_box_0" min="0" /></div>
+                      <div class="field"><label>Y</label><input type="number" name="stamp_box_1" min="0" /></div>
+                      <div class="field"><label>Ширина</label><input type="number" name="stamp_box_2" min="10" /></div>
+                      <div class="field"><label>Высота</label><input type="number" name="stamp_box_3" min="10" /></div>
+                    </div>
+                    <p class="note inline">Y — от нижнего края страницы (как в PDF).</p>
+                  </details>
                 </div>
                 <div class="field"><label>Цвет текста и рамки</label><div class="color-row"><input type="color" name="stamp_color_pick" id="stampColorPick" /><input type="text" name="stamp_color" class="mono" /></div></div>
                 <div class="field-row">
@@ -494,8 +531,11 @@
               <p class="note">У некоторых просмотрщиков своё хранилище: <b>Acrobat</b> — Правка → Установки → Подписи → Удостоверения → Импорт; <b>FineReader</b> использует хранилище Windows (кнопка слева). В <b>LibreOffice</b>: Файл → Цифровые подписи — сертификат нужно добавить в список доверенных.</p>
             </div>
 
-            <div class="card">
-              <h2 class="card-title">Данные</h2>
+          </div>
+
+          <div class="card settings-footer">
+            <h2 class="card-title">Данные и сохранение</h2>
+            <div class="settings-footer-body">
               <dl class="kv small">
                 <dt>Каталог данных</dt><dd class="mono wrap" id="setDataDir">—</dd>
                 <dt>config.json</dt><dd class="mono wrap" id="setConfigPath">—</dd>
@@ -503,12 +543,14 @@
                 <dt>trust/</dt><dd class="mono wrap" id="setTrustDir">—</dd>
                 <dt>Защита памяти</dt><dd id="setPageLocked">—</dd>
               </dl>
-              <div class="actions">
-                <button type="button" class="btn suggested" id="btnSaveSettings">Сохранить</button>
-                <button type="button" class="btn flat" id="btnReloadSettings">Отменить изменения</button>
-                <button type="button" class="btn flat" id="btnOpenDataDir"><svg class="icon"><use href="#i-folder-open"/></svg>Открыть каталог данных</button>
+              <div class="settings-footer-side">
+                <div class="actions">
+                  <button type="button" class="btn suggested" id="btnSaveSettings">Сохранить</button>
+                  <button type="button" class="btn flat" id="btnReloadSettings">Отменить изменения</button>
+                  <button type="button" class="btn flat" id="btnOpenDataDir"><svg class="icon"><use href="#i-folder-open"/></svg>Открыть каталог данных</button>
+                </div>
+                <p class="note" id="saveMsg"></p>
               </div>
-              <p class="note" id="saveMsg"></p>
             </div>
           </div>
         </form>

@@ -8,6 +8,7 @@
 #   B. Python создаёт ключ (generate_cert.py) → Rust читает этот cert.pfx и подписывает →
 #      Python проверяет; Python подписывает PDF/.sig → Rust проверяет;
 #   C. Rust проверяет demo_signed_pyhanko.pdf из репозитория (подписан Python-версией).
+#   D. Иностранные подписи pyHanko: SHA-1 (legacy) и RSASSA-PSS.
 # Ничего в репозитории не меняется: все файлы — во временном каталоге.
 set -euo pipefail
 
@@ -96,6 +97,35 @@ if [ "$RC" -eq 0 ] && [ -f "$WORK/pyapp_signed.pdf" ]; then
 else
   echo "  (sign_pdf.py пропущен: не хватает его зависимостей — PyMuPDF и т. п.; необязательный шаг)"
 fi
+
+# ---------------------------------------------------------------- D. Иностранные подписи
+# Фикстуры свежеподписанных PDF (pyHanko): sha1-pkcs1, rsa-pss, и подпись с
+# subjectKeyIdentifier вместо issuerAndSerialNumber. Требуют pyhanko — шаги
+# необязательные: при отсутствии зависимостей просто пропускаются.
+step "D1. Rust проверяет PDF, подписанный pyHanko с SHA-1 (legacy)"
+set +e
+$PY sign-pdf-variant "$HERE/demo.pdf" "$WORK/d1_sha1.pdf" "$WORK/pyapp" "$PW" sha1
+RC=$?
+set -e
+if [ "$RC" -eq 0 ] && [ -f "$WORK/d1_sha1.pdf" ]; then
+  export ESIGN_DATA_DIR="$WORK/pyapp"
+  "$SIGN" verify "$WORK/d1_sha1.pdf" || fail "D1 rust verify sha1-pyhanko pdf"
+else
+  echo "  (D1 пропущен: pyHanko не создал sha1-подпись)"
+fi
+
+step "D2. Rust проверяет PDF, подписанный pyHanko c RSASSA-PSS"
+set +e
+$PY sign-pdf-variant "$HERE/demo.pdf" "$WORK/d2_pss.pdf" "$WORK/pyapp" "$PW" pss
+RC=$?
+set -e
+if [ "$RC" -eq 0 ] && [ -f "$WORK/d2_pss.pdf" ]; then
+  export ESIGN_DATA_DIR="$WORK/pyapp"
+  "$SIGN" verify "$WORK/d2_pss.pdf" || fail "D2 rust verify pss-pyhanko pdf"
+else
+  echo "  (D2 пропущен: pyHanko не создал pss-подпись)"
+fi
+export ESIGN_DATA_DIR="$RUSTDATA_PY"
 
 # ---------------------------------------------------------------- C. Репозиторий
 step "C1. Rust проверяет demo_signed_pyhanko.pdf (подписан Python-версией, ключ из репозитория)"

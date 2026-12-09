@@ -848,18 +848,19 @@ checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
 
 [[package]]
 name = "esign-cli"
-version = "0.1.0"
+version = "0.3.0"
 dependencies = [
  "chrono",
  "clap",
  "esign-core",
  "esign-pdf",
  "libc",
+ "serde_json",
 ]
 
 [[package]]
 name = "esign-core"
-version = "0.1.0"
+version = "0.3.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -885,6 +886,7 @@ dependencies = [
  "spki",
  "thiserror 2.0.21",
  "time",
+ "ureq",
  "windows-sys 0.59.0",
  "x509-cert",
  "zeroize",
@@ -892,7 +894,7 @@ dependencies = [
 
 [[package]]
 name = "esign-pdf"
-version = "0.1.0"
+version = "0.3.0"
 dependencies = [
  "ab_glyph",
  "chrono",
@@ -1769,8 +1771,6 @@ dependencies = [
 [[package]]
 name = "pdf_signer"
 version = "0.3.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b8dd72e9df9be1c47ec9ae8087675015372ac0c398b4e293084396c6c1c0d6d8"
 dependencies = [
  "cms",
  "const-oid",

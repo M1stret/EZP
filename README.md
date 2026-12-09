@@ -31,8 +31,23 @@ tests/interop/  проверка совместимости с Python-верси
 | `ESign-setup-windows-x64.exe` | установщик графического приложения — для большинства пользователей |
 | `ESign-windows-x64.exe` | то же приложение одним файлом, без установки (нужен WebView2: в Windows 11 уже есть) |
 | `esign-cli-windows-x64.exe` | консольная утилита `esign` для командной строки и скриптов |
+| `checksums.txt` | SHA-256 всех трёх файлов (проверка целостности скачанного) |
+
+**Проверка целостности релиза** (рекомендуется):
+
+```powershell
+# Windows (PowerShell), в папке со скачанными файлами:
+(Get-FileHash ESign-setup-windows-x64.exe -Algorithm SHA256).Hash.ToLower()
+# сравните с строкой в checksums.txt
+```
+
+```bash
+# Linux/macOS/Git Bash:
+sha256sum -c checksums.txt
+```
 
 Файлы не подписаны кодовой подписью, поэтому SmartScreen покажет предупреждение — «Подробнее → Выполнить в любом случае».
+Что с этим можно сделать и почему так происходит — [docs/SMARTSCREEN.md](docs/SMARTSCREEN.md).
 
 Самые свежие сборки из ветки `main` — вкладка **Actions** → последний успешный запуск *Build Windows .exe* → **Artifacts**
 (`esign-cli-windows-x64`, `ESign-windows-x64`). Новый Release создаётся автоматически при публикации тега вида `v*`:
@@ -70,12 +85,14 @@ CLI:
 esign generate                        создать ключ и сертификат (старый архивируется)
 esign sign док.pdf [подпись.pdf] [--invisible] [--allow-active]
 esign batch папка [--invisible] [--allow-active]
+esign batch-files папка                произвольные файлы → папка/signed/<имя>.sig
 esign sign-file документ.docx         → документ.docx.sig
-esign verify док.pdf [--report отчёт.txt]
+esign verify док.pdf [--report отчёт.pdf]   # .pdf → PDF-отчёт с кириллицей, иначе текст
 esign verify-file документ.docx документ.docx.sig
 esign journal [--csv журнал.csv]
 esign cert-info
-esign doctor                          диагностика: каталог, сертификат, доверие, шрифт, журнал, TSA
+esign doctor [--json]                 диагностика: каталог, сертификат, доверие, шрифт, журнал, TSA
+esign update-check [--json]           проверить обновления на GitHub Releases
 ```
 
 Пароль: `ESIGN_KEY_PASSWORD`, stdin (одной строкой) или интерактивный ввод без эха.
@@ -129,6 +146,9 @@ cargo build -p esign-cli
 tests/interop/run_interop.sh                 # Linux/macOS
 ```
 
+Включая «иностранные» фикстуры: свежеподписанный pyHanko PDF с SHA-1 и с RSASSA-PSS (шаги D1/D2).
+В CI тот же скрипт выполняется на Windows runner (шаг «Interop Rust ↔ Python» в `.github/workflows/build-windows.yml`).
+
 ## Штамп
 
 По умолчанию — точная копия штампа Python-версии: заголовок, ФИО, дата/время UTC,
@@ -161,12 +181,12 @@ QR-код слева, если задан `verify_url`; цвет текста и
 
 * Нет Python, PyInstaller, `esign_secrets_rs` (его логика — `mlock`/`VirtualLock` + zeroize — перенесена в `esign-core::secret`).
 * TSA: проверка подписей с меткой времени выполняется, LTV/DSS вкладываются при `embed_validation_info`; PAdES-LTA — при `pades_lta` (нужен `tsa_url`).
-* DocMDP NO_CHANGES для первой подписи: pdf_signer 0.3 не умеет сертифицирующие подписи — поле `docmdp_no_changes` сохраняется в конфиге, но пока не применяется (см. «Ограничения»).
-* Отчёт о проверке — текстовый файл (`--report`); PDF-отчёт с кириллицей появится позже.
+* DocMDP «без изменений» (P1) для первой подписи — применяется: подпись становится сертифицирующей, любые изменения документа после неё недопустимы. Настройка: `docmdp_no_changes` (включена по умолчанию).
+* Отчёт о проверке — `esign verify док.pdf --report отчёт.pdf`: полноценный PDF-отчёт с кириллицей (рендер в канву + растровая страница, открывается в любом просмотрщике). `--report отчёт.txt` даст текстовую версию.
 
 ## Ограничения текущей версии
 
-* pdf_signer 0.3 — молодой крейт: проверка чужих PDF с DSS/OCSP/CRL зависит от его развития; для собственных подписей и подписей Python-версии всё работает.
+* Проверка иностранных подписей: SHA-256/384/512, унаследованный SHA-1 (только проверка!), RSA PKCS#1 v1.5 и RSASSA-PSS, ECDSA P-256/P-384, Ed25519, signer id issuer+serial и subjectKeyIdentifier. Чужие PDF с DSS/OCSP/CRL проверяются с учётом встроенных данных; ECDSA P-521, DSA и RSA-MD5 не поддерживаются.
 * Зашифрованные PDF не поддерживаются (как и в pdf_signer).
 * GUI-крейт собирается отдельно (`crates/esign-gui`), потому что на Linux ему нужен webkit2gtk; на Windows — просто `cargo tauri build`.
 

@@ -100,10 +100,28 @@ def cmd_verify_sig(target: Path, sig_path: Path, data_dir: Path) -> int:
         return 2
     cert = certs[0]
     from asn1crypto import cms as _cms  # есть в зависимостях Python-версии
+    from cryptography.hazmat.primitives.asymmetric import ec, rsa
+
     content = _cms.ContentInfo.load(sig_path.read_bytes())
-    signature = content["content"]["signer_infos"][0]["signature"].native
+    signer_info = content["content"]["signer_infos"][0]
+    signature = signer_info["signature"].native
+    digest_name = signer_info["digest_algorithm"]["algorithm"].native
+    hash_cls = {
+        "sha1": hashes.SHA1,
+        "sha256": hashes.SHA256,
+        "sha384": hashes.SHA384,
+        "sha512": hashes.SHA512,
+    }.get(digest_name)
+    pub = cert.public_key()
     try:
-        cert.public_key().verify(signature, target.read_bytes(), padding.PKCS1v15(), hashes.SHA256())
+        if hash_cls is None:
+            raise ValueError(f"неизвестный digestAlgorithm: {digest_name}")
+        if isinstance(pub, rsa.RSAPublicKey):
+            pub.verify(signature, target.read_bytes(), padding.PKCS1v15(), hash_cls())
+        elif isinstance(pub, ec.EllipticCurvePublicKey):
+            pub.verify(signature, target.read_bytes(), ec.ECDSA(hash_cls()))
+        else:
+            raise ValueError(f"тип ключа не поддерживается: {type(pub).__name__}")
         ok = True
     except Exception as e:  # noqa: BLE001
         print("  ошибка криптографии:", e)

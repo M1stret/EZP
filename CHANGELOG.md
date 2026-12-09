@@ -23,6 +23,9 @@
   `trust/*.pem`, как обычно.
 * Проверено на SoftHSM2 (интеграционный тест `crates/esign-core/tests/pkcs11_softhsm.rs`,
   запускается вручную с `ESIGN_TEST_PKCS11_*`); на CI пропускается.
+  Внешние верификаторы (Linux): OpenSSL 3.5.10 (`openssl cms -verify -binary` — подпись
+  верна) и pyHanko 0.38.2 (`verify-pdf`: INTACT:TRUSTED, bottom_line=True) для PDF,
+  подписанных токеном (RSA и ECDSA P-256); `.sig` та же байт-в-байт детерминированная.
   Полная инструкция: [docs/pkcs11.md](docs/pkcs11.md).
 
 **Устойчивость подписи и проверки `.sig`** (в том же релизе):

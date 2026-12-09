@@ -50,11 +50,15 @@ jobs:
 
       - name: Extract Python version from git history (for interop)
         shell: bash
-        run: mkdir -p "$RUNNER_TEMP/pyapp" && git archive 69f7196 esign | tar -x -C "$RUNNER_TEMP/pyapp"
+        run: |
+          PYAPP="$(cygpath -u "$RUNNER_TEMP")/pyapp"
+          mkdir -p "$PYAPP"
+          git archive 69f7196 esign | tar -x -C "$PYAPP"
+          echo "PYAPP=$PYAPP" >> "$GITHUB_ENV"
 
       - name: Interop Rust ↔ Python
         shell: bash
-        run: bash tests/interop/run_interop.sh "$GITHUB_WORKSPACE/target/release/esign.exe" "$RUNNER_TEMP/pyapp/esign"
+        run: bash tests/interop/run_interop.sh "$(cygpath -u "$GITHUB_WORKSPACE")/target/release/esign.exe" "$PYAPP/esign"
 
       - name: Install tauri-cli
         run: cargo install tauri-cli --version "^2" --locked

@@ -8,6 +8,10 @@ const $ = (id) => document.getElementById(id);
 const PDF_FILTER = [{ name: 'PDF', extensions: ['pdf'] }];
 const ANY_FILTER = [{ name: 'Все файлы', extensions: ['*'] }];
 const FONT_FILTER = [{ name: 'Шрифты', extensions: ['ttf', 'otf'] }];
+const MODULE_FILTER = [
+  { name: 'Модуль PKCS#11', extensions: ['dll', 'so', 'dylib'] },
+  { name: 'Все файлы', extensions: ['*'] },
+];
 
 const ACTION_LABELS = {
   sign_pdf: 'Подписание PDF', sign_file: 'Подписание файла', verify_pdf: 'Проверка PDF',
@@ -336,15 +340,22 @@ async function handleNeedsPassword(e) {
 
 async function doSign(openAfter) {
   if (!state.signPath) return;
-  if (!(await ensurePassword())) return;
+  const useToken = tokenSignEnabled();
+  if (!useToken && !(await ensurePassword())) return;
   let outPath = null;
   if ($('optAskOut').checked) {
     outPath = await pickSave(defaultOut(state.signPath), PDF_FILTER, 'Куда сохранить подписанный PDF');
     if (!outPath) return;
   }
-  busy('Подписываем документ…');
+  busy(useToken ? 'Подписываем токеном…' : 'Подписываем документ…');
   try {
-    const res = await invoke('sign_pdf', { path: state.signPath, outPath, invisible: $('optInvisible').checked, allowActive: $('optAllowActive').checked });
+    let res;
+    if (useToken) {
+      res = await tokenSign((pin) => invoke('sign_pdf_token', { path: state.signPath, outPath, invisible: $('optInvisible').checked, allowActive: $('optAllowActive').checked, pin }), 'Введите PIN токена');
+      if (!res) { busyOff(); return; }
+    } else {
+      res = await invoke('sign_pdf', { path: state.signPath, outPath, invisible: $('optInvisible').checked, allowActive: $('optAllowActive').checked });
+    }
     state.lastSign = res;
     showSignResult(res);
     addHistory('sign', state.signPath);
@@ -357,7 +368,7 @@ async function doSign(openAfter) {
         $('optAllowActive').checked = true;
         busyOff(); return doSign(openAfter);
       }
-    } else if (await handleNeedsPassword(e)) {
+    } else if (!useToken && await handleNeedsPassword(e)) {
       busyOff(); return doSign(openAfter);
     } else {
       toast(msg, 'err', 7000);
@@ -376,10 +387,17 @@ function showSignResult(res) {
 
 async function doSignFile() {
   if (!state.filePath) return;
-  if (!(await ensurePassword())) return;
-  busy('Создаём отсоединённую подпись…');
+  const useToken = tokenSignEnabled();
+  if (!useToken && !(await ensurePassword())) return;
+  busy(useToken ? 'Подписываем токеном…' : 'Создаём отсоединённую подпись…');
   try {
-    const res = await invoke('sign_file', { path: state.filePath });
+    let res;
+    if (useToken) {
+      res = await tokenSign((pin) => invoke('sign_file_token', { path: state.filePath, pin }), 'Введите PIN токена');
+      if (!res) return;
+    } else {
+      res = await invoke('sign_file', { path: state.filePath });
+    }
     state.lastSignFile = res;
     addHistory('sign-file', state.filePath);
     $('signEmpty').classList.add('hidden'); $('signResult').classList.add('hidden');
@@ -388,7 +406,7 @@ async function doSignFile() {
     $('resSigHash').textContent = res.hash;
     toast('Подпись создана: ' + baseName(res.sig_path));
   } catch (e) {
-    if (!(await handleNeedsPassword(e))) toast(String(e.message || e), 'err', 7000);
+    if (useToken || !(await handleNeedsPassword(e))) toast(String(e.message || e), 'err', 7000);
   } finally { busyOff(); }
 }
 
@@ -432,18 +450,25 @@ function setSignMode(mode) {
 // ---------------------------------------------------------------------------
 async function doBatch() {
   if (!state.batchFolder) return;
-  if (!(await ensurePassword())) return;
+  const useToken = tokenSignEnabled();
+  if (!useToken && !(await ensurePassword())) return;
   const ok = await confirmDialog('Пакетное подписание', `Все PDF из папки\n${state.batchFolder}\nбудут подписаны в подпапку signed/. Продолжить?`, 'Подписать');
   if (!ok) return;
   $('batchProgress').classList.remove('hidden'); $('batchBar').style.width = '0%'; $('batchText').textContent = '0 / 0';
   $('batchEmpty').classList.add('hidden'); $('batchTable').classList.add('hidden'); $('batchSummary').classList.add('hidden');
-  busy('Пакетное подписание…');
+  busy(useToken ? 'Пакетное подписание токеном…' : 'Пакетное подписание…');
   try {
-    const rep = await invoke('sign_batch', { folder: state.batchFolder, invisible: $('batchInvisible').checked, allowActive: $('batchAllowActive').checked });
+    let rep;
+    if (useToken) {
+      rep = await tokenSign((pin) => invoke('sign_batch_token', { folder: state.batchFolder, invisible: $('batchInvisible').checked, allowActive: $('batchAllowActive').checked, pin }), 'Введите PIN токена (один раз на всю папку)');
+      if (!rep) return;
+    } else {
+      rep = await invoke('sign_batch', { folder: state.batchFolder, invisible: $('batchInvisible').checked, allowActive: $('batchAllowActive').checked });
+    }
     addHistory('batch', state.batchFolder);
     renderBatch(rep);
   } catch (e) {
-    if (!(await handleNeedsPassword(e))) toast(String(e.message || e), 'err', 7000);
+    if (useToken || !(await handleNeedsPassword(e))) toast(String(e.message || e), 'err', 7000);
   } finally { busyOff(); }
 }
 function renderBatch(rep) {
@@ -661,6 +686,106 @@ function setupJournal() {
 }
 
 // ---------------------------------------------------------------------------
+// Токен (PKCS#11): подпись ключом, который не покидает устройство.
+// Модуль/метка/слот — не секреты; PIN запрашивается перед каждой операцией
+// и нигде не сохраняется.
+// ---------------------------------------------------------------------------
+const tokenOf = () => (state.cfg && state.cfg.token) || null;
+const tokenSignEnabled = () => { const t = tokenOf(); return !!(t && t.enabled); };
+const tokenHint = (cfg) => {
+  const t = (cfg || state.cfg || {}).token || {};
+  const slot = String(t.slot || '').trim() ? String(t.slot).trim() : '—';
+  return 'Метка: ' + (t.key_label || '?') + ' · Слот: ' + slot;
+};
+function renderTokenChip(cfg) {
+  const c = cfg || state.cfg;
+  const on = !!(c && c.token && c.token.enabled);
+  document.querySelectorAll('.token-chip').forEach((el) => el.classList.toggle('hidden', !on));
+  document.querySelectorAll('.token-chip-hint').forEach((el) => { el.textContent = tokenHint(c); });
+}
+// PIN-диалог для токена. resolve(pin) после подтверждения, resolve(null) при отмене.
+const openPinModal = (message, hint) => new Promise((resolve) => {
+  $('pinModalMessage').textContent = message;
+  $('pinModalHint').textContent = hint || '';
+  $('pinInput').value = '';
+  $('pinError').textContent = '';
+  $('pinError').classList.add('hidden');
+  $('pinModal').classList.remove('hidden');
+  const ok = $('btnPinOk'), cancel = $('btnPinCancel');
+  const cleanup = () => { $('pinModal').classList.add('hidden'); ok.onclick = null; cancel.onclick = null; $('pinInput').onkeydown = null; };
+  ok.onclick = () => {
+    const pin = $('pinInput').value;
+    if (!pin) { $('pinError').textContent = 'Введите PIN.'; $('pinError').classList.remove('hidden'); return; }
+    cleanup(); resolve(pin);
+  };
+  cancel.onclick = () => { cleanup(); resolve(null); };
+  $('pinInput').onkeydown = (ev) => { if (ev.key === 'Enter') ok.click(); else if (ev.key === 'Escape') cancel.click(); };
+  setTimeout(() => $('pinInput').focus(), 30);
+});
+// Общая обёртка: проверить настройки токена, запросить PIN, выполнить run(pin).
+// resolve(null) = отменено пользователем или токен не настроен (ошибка уже показана).
+const tokenSign = async (run, modalText) => {
+  const t = tokenOf();
+  if (!t || !String(t.module || '').trim() || !String(t.key_label || '').trim()) {
+    toast('Сначала настройте токен: Настройки → «Токен (PKCS#11)».', 'err', 7000);
+    return null;
+  }
+  const pin = await openPinModal(modalText || 'Введите PIN токена', tokenHint());
+  if (pin === null) return null;
+  return run(pin);
+};
+// «Проверить модуль»: слоты/сертификаты/ключи. С галочкой «С PIN» — как token-info --login.
+async function renderTokenInventory() {
+  const f = $('settingsForm');
+  const modulePath = f.token_module.value.trim();
+  if (!modulePath) { toast('Укажите путь к модулю PKCS#11.', 'err'); return; }
+  const slotRaw = String(f.token_slot.value || '').trim();
+  const slot = slotRaw === '' ? null : Number(slotRaw);
+  if (slot !== null && (!Number.isInteger(slot) || slot < 0)) { toast('Слот — целое число или пусто.', 'err'); return; }
+  let pin = null;
+  if ($('tokenInventoryLogin').checked) {
+    pin = await openPinModal('PIN токена', 'Нужен для просмотра меток закрытых ключей');
+    if (pin === null) return;
+  }
+  const box = $('tokenInventoryBox'), list = $('tokenInventoryList');
+  box.classList.remove('hidden');
+  list.innerHTML = '<div class="token-inv-empty">Опрашиваю модуль…</div>';
+  try {
+    const inv = await invoke('token_inventory', { module: modulePath, slot, pin });
+    const items = [];
+    if (!inv.slots || !inv.slots.length) {
+      items.push('<div class="token-inv-empty">Слоты со вставленным токеном не найдены.</div>');
+    }
+    for (const sl of inv.slots || []) {
+      items.push('<div class="token-inv-slot"><b>Слот ' + sl.slot_id + '</b> · ' + escapeHtml(String(sl.label || '').trim() || '(без метки)') +
+        ' · ' + escapeHtml(String(sl.model || '').trim() || '—') +
+        ' · S/N ' + escapeHtml(String(sl.serial || '').trim() || '—') +
+        (sl.initialized ? '' : ' · <span class="token-inv-warn">не инициализирован</span>') + '</div>');
+      for (const c of sl.certs || []) {
+        items.push('<div class="token-inv-item static"><div><b>' + escapeHtml(c.label || '(сертификат)') + '</b><br>' +
+          '<span class="muted small">' + escapeHtml(c.subject || '') + '</span><br>' +
+          '<span class="muted small">действует до ' + escapeHtml(c.not_after || '—') +
+          (c.fingerprint_sha256 ? ' · SHA-256 ' + escapeHtml(groupFp(c.fingerprint_sha256)) : '') + '</span></div></div>');
+      }
+      for (const k of sl.private_key_labels || []) {
+        const label = String(k).replace(/\s*\((RSA|EC|\?)\)\s*$/u, '');
+        items.push('<button type="button" class="token-inv-item pick" data-label="' + escapeHtml(label) + '"><b>' + escapeHtml(k) +
+          '</b><span class="muted small">закрытый ключ — нажмите, чтобы выбрать для подписи</span></button>');
+      }
+      if ((sl.private_key_labels || []).length === 0) {
+        items.push('<div class="token-inv-empty small">Метки закрытых ключей не показаны — отметьте «С PIN» выше или выполните «esign token-info --login».</div>');
+      }
+    }
+    list.innerHTML = items.join('');
+    list.querySelectorAll('.token-inv-item.pick').forEach((b) => {
+      b.onclick = () => { f.token_key_label.value = b.getAttribute('data-label'); toast('Выбран ключ «' + b.getAttribute('data-label') + '».'); };
+    });
+  } catch (e) {
+    list.innerHTML = '<div class="token-inv-empty error">' + escapeHtml(String(e.message || e)) + '</div>';
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Настройки
 // ---------------------------------------------------------------------------
 function setSelectNumber(sel, value) {
@@ -689,9 +814,16 @@ function fillSettings(override) {
     if (n.startsWith('stamp_box_')) { el.value = c.stamp_box[Number(n.slice(-1))]; return; }
     if (n === 'stamp_color_pick') { el.value = /^#[0-9a-f]{6}$/i.test(c.stamp_color) ? c.stamp_color : '#21305f'; return; }
     if (n === 'stamp_page') { setSelectNumber(el, c.stamp_page); return; }
+    if (n.startsWith('token_')) {
+      const t = c.token || {};
+      if (n === 'token_enabled') { el.checked = !!t.enabled; return; }
+      if (n === 'token_slot') { el.value = String(t.slot ?? ''); return; }
+      el.value = t[n.slice(6)] ?? ''; return;
+    }
     if (el.type === 'checkbox') el.checked = !!c[n]; else el.value = c[n] ?? '';
   });
   syncPadesLevelFromConfig(c);
+  renderTokenChip(c);
   drawStampPreview();
 }
 function padesLevelOf(c) {
@@ -721,6 +853,13 @@ function readSettings() {
     if (n === 'stamp_color_pick') return;
     if (n.startsWith('stamp_box_')) { c.stamp_box[Number(n.slice(-1))] = Number(el.value); return; }
     if (n === 'stamp_page') { c.stamp_page = Number(el.value); return; }
+    if (n.startsWith('token_')) {
+      const t = (c.token = { enabled: false, module: '', key_label: '', slot: '', cert_path: '', ...(state.cfg && state.cfg.token ? state.cfg.token : {}) });
+      if (n === 'token_enabled') { t.enabled = el.checked; return; }
+      const v = String(el.value ?? '').trim();
+      if (n === 'token_slot') { t.slot = v; return; }
+      t[n.slice(6)] = v; return;
+    }
     if (el.type === 'checkbox') c[n] = el.checked;
     else if (el.type === 'number') c[n] = Number(el.value);
     else c[n] = el.value;
@@ -729,6 +868,17 @@ function readSettings() {
 }
 function setupSettings() {
   $('settingsForm').addEventListener('submit', (ev) => ev.preventDefault()); // Enter в поле не перезагружает страницу
+  $('btnPickModule').onclick = async () => {
+    const p = await pickFile(MODULE_FILTER, 'Выберите модуль PKCS#11');
+    if (p) $('settingsForm').token_module.value = p;
+  };
+  $('btnPickTokenCert').onclick = async () => {
+    const p = await pickFile([{ name: 'Сертификат (PEM/DER)', extensions: ['pem', 'crt', 'cer', 'der'] }, { name: 'Все файлы', extensions: ['*'] }], 'Выберите сертификат (PEM или DER)');
+    if (p) $('settingsForm').token_cert_path.value = p;
+  };
+  $('btnTokenInventory').onclick = renderTokenInventory;
+  $('settingsForm').token_module.addEventListener('input', () => $('tokenInventoryBox').classList.add('hidden'));
+  $('settingsForm').token_slot.addEventListener('input', () => $('tokenInventoryBox').classList.add('hidden'));
   $('btnSaveSettings').onclick = saveSettings;
   $('btnReloadSettings').onclick = async () => { state.cfg = await invoke('load_config'); fillSettings(); $('saveMsg').textContent = ''; };
   $('btnOpenDataDir').onclick = () => invoke('open_folder', { path: state.info.data_dir });
@@ -802,6 +952,7 @@ async function saveSettings() {
   const c = readSettings();
   try {
     await invoke('save_config', { cfg: c }); state.cfg = c;
+    renderTokenChip();
     $('saveMsg').textContent = 'Настройки сохранены в config.json.';
     toast('Настройки сохранены');
     return true;

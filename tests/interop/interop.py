@@ -15,6 +15,13 @@ import json
 import sys
 from pathlib import Path
 
+# Windows: консоль — cp1252, а печатаем кириллицу; принудительно UTF-8
+try:
+    sys.stdout.reconfigure(encoding="utf-8")
+    sys.stderr.reconfigure(encoding="utf-8")
+except Exception:
+    pass
+
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding

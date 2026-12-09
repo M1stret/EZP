@@ -16,7 +16,7 @@ zeroize.workspace = true
 dirs.workspace = true
 hostname.workspace = true
 rcgen = { version = "0.14", features = ["pem", "x509-parser"] }
-x509-cert = { version = "0.2", features = ["pem", "std"] }
+x509-cert = { version = "0.2", features = ["pem", "std", "builder"] }
 der = { version = "0.7", features = ["pem"] }
 const-oid = "0.9"
 spki = "0.7"
@@ -31,6 +31,9 @@ pem = "3.0"
 base64 = "0.22"
 time = "0.3"
 ureq = { version = "3", default-features = false, features = ["rustls", "gzip"] }
+cryptoki = { version = "0.12", default-features = false }
+p256 = { version = "0.13", features = ["ecdsa"] }
+p384 = { version = "0.13", features = ["ecdsa"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

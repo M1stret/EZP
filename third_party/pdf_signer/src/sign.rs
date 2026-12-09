@@ -5,7 +5,7 @@ use std::path::Path;
 use der::Encode;
 use lopdf::{Dictionary, Document, Object, ObjectId, StringFormat};
 
-use crate::crypto::cms_sign;
+use crate::crypto::{cms_sign, cms_sign_external, ExternalSigner};
 use crate::error::Error;
 use crate::incremental::{last_startxref, text_string, Incremental, Rendered};
 use crate::util::{find_sub, hex_encode};
@@ -151,6 +151,24 @@ pub fn sign_pdf_file(
     write_atomic(output.as_ref(), &signed)
 }
 
+/// Sign `input` PDF with an external signer (a PKCS#11 token or HSM), writing
+/// the signed PDF to `output`.
+///
+/// Identical to [`sign_pdf_file`], except the CMS SignedAttributes signature
+/// is performed inside the device (see [`ExternalSigner`]); the private key
+/// never leaves the token. `signer` supplies the certificate chain embedded
+/// in the signature.
+pub fn sign_pdf_file_external(
+    input: impl AsRef<Path>,
+    output: impl AsRef<Path>,
+    signer: &dyn ExternalSigner,
+    opts: &SignOptions,
+) -> Result<()> {
+    let pdf = std::fs::read(input)?;
+    let signed = sign_pdf_bytes_external(&pdf, signer, opts)?;
+    write_atomic(output.as_ref(), &signed)
+}
+
 /// Write `data` to `path` via a temporary sibling file + rename.
 fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
     let dir = path.parent().filter(|p| !p.as_os_str().is_empty());
@@ -182,6 +200,32 @@ pub fn sign_pdf_bytes(
     password: &str,
     opts: &SignOptions,
 ) -> Result<Vec<u8>> {
+    sign_pdf_impl(pdf, KeySource::P12 { keystore_p12, password }, opts)
+}
+
+/// Sign an in-memory PDF with an external signer (a PKCS#11 token or HSM).
+///
+/// Identical to [`sign_pdf_bytes`], except the CMS SignedAttributes signature
+/// is performed inside the device (see [`ExternalSigner`]); the private key
+/// never leaves the token. `signer` supplies the certificate chain embedded
+/// in the signature.
+pub fn sign_pdf_bytes_external(
+    pdf: &[u8],
+    signer: &dyn ExternalSigner,
+    opts: &SignOptions,
+) -> Result<Vec<u8>> {
+    sign_pdf_impl(pdf, KeySource::External(signer), opts)
+}
+
+/// Where the CMS signing key lives.
+enum KeySource<'a> {
+    /// In-memory PKCS#12 keystore (the original code path).
+    P12 { keystore_p12: &'a [u8], password: &'a str },
+    /// A PKCS#11 token or HSM (additive external-signer path).
+    External(&'a dyn ExternalSigner),
+}
+
+fn sign_pdf_impl(pdf: &[u8], source: KeySource<'_>, opts: &SignOptions) -> Result<Vec<u8>> {
     // PAdES-B-T and above embed an RFC 3161 timestamp, which needs a TSA. Fail
     // loudly here rather than silently downgrading the requested level to B-B.
     if opts.pades_level >= PadesLevel::Bt && opts.tsa_url.is_none() {
@@ -228,7 +272,12 @@ pub fn sign_pdf_bytes(
     let sig_tsa = (opts.pades_level >= PadesLevel::Bt)
         .then_some(opts.tsa_url.as_deref())
         .flatten();
-    let der = cms_sign(keystore_p12, password, &signed_bytes, sig_tsa)?;
+    let der = match source {
+        KeySource::P12 { keystore_p12, password } => {
+            cms_sign(keystore_p12, password, &signed_bytes, sig_tsa)?
+        }
+        KeySource::External(signer) => cms_sign_external(&signed_bytes, signer, sig_tsa)?,
+    };
 
     // 5. Write the signature hex into the placeholder.
     fill_placeholder(&mut buf, lt, capacity_hex, &der, opts.signature_capacity)?;

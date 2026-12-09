@@ -15,16 +15,18 @@ pub mod audit;
 pub mod certgen;
 pub mod cms;
 pub mod config;
+pub mod pkcs11;
 pub mod secret;
 pub mod trust;
 pub mod update;
 
 pub use audit::{Audit, AuditRow};
 pub use certgen::{CertInfo, generate_certificate};
-pub use cms::{sign_detached, verify_detached, DetachedVerifyResult};
+pub use cms::{sign_detached, sign_detached_external, verify_detached, DetachedVerifyResult};
 pub use config::{Config, data_dir, ensure_data_dir};
 pub use secret::SecretHolder;
 pub use trust::{fingerprint_of_der, load_revoked, trusted_certificates, TrustedCert};
+pub use pkcs11::{inventory, TokenInventory, TokenKeyKind, TokenSession, TokenSpec, PIN_ENV};
 pub use update::{UpdateInfo, check_for_update};
 
 use thiserror::Error;

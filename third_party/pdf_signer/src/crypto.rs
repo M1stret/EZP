@@ -159,6 +159,237 @@ impl DynSignatureAlgorithmIdentifier for Ed25519Signer {
     }
 }
 
+// ---------------------------------------------------------------------------
+// External signers (PKCS#11 token / HSM) — additive API, see PATCHES.md
+// ---------------------------------------------------------------------------
+
+/// A signing key that lives outside this process (a PKCS#11 token or HSM).
+///
+/// Implementations supply the certificate chain (leaf first) to embed in the
+/// CMS and perform the CMS SignedAttributes signature inside the device, so
+/// the private key never enters this process.
+///
+/// Only RSA (PKCS#1 v1.5 with SHA-256) and ECDSA P-256/P-384 (SHA-256/SHA-384)
+/// are supported, mirroring the built-in key handling.
+pub trait ExternalSigner {
+    /// DER-encoded X.509 certificates, leaf first, then any intermediates.
+    /// The leaf's public key MUST correspond to the device's private key.
+    fn certificate_ders(&self) -> &[Vec<u8>];
+
+    /// Sign `attrs_der` (the DER-encoded CMS SignedAttributes) inside the
+    /// device and return the raw mechanism output:
+    ///
+    /// * RSA — the complete PKCS#1 v1.5 signature bytes (as produced by
+    ///   `CKM_SHA256_RSA_PKCS`, which hashes the input itself);
+    /// * ECDSA — the fixed-size raw `R || S` concatenation (as produced by
+    ///   `CKM_ECDSA` over the precomputed SHA-256/SHA-384 digest).
+    ///
+    /// Returning output of the wrong shape fails the CMS build.
+    fn sign_attrs(&self, attrs_der: &[u8]) -> std::result::Result<Vec<u8>, String>;
+}
+
+/// Key kind of an externally held key, detected from the leaf certificate.
+enum ExternalKeyKind {
+    Rsa,
+    P256,
+    P384,
+}
+
+/// Detect the external key kind from the leaf certificate's SPKI.
+fn detect_external_key_kind(cert: &Certificate) -> Result<ExternalKeyKind> {
+    let spki = &cert.tbs_certificate.subject_public_key_info;
+    let oid = spki.algorithm.oid;
+    if oid == RSA_ENCRYPTION {
+        return Ok(ExternalKeyKind::Rsa);
+    }
+    if oid == ID_EC_PUBLIC_KEY {
+        let params = spki
+            .algorithm
+            .parameters
+            .as_ref()
+            .ok_or_else(|| Error::Crypto("missing EC curve OID in SPKI".to_string()))?;
+        let curve: ObjectIdentifier = params.decode_as().map_err(crypto)?;
+        return if curve == SECP_256_R_1 {
+            Ok(ExternalKeyKind::P256)
+        } else if curve == SECP_384_R_1 {
+            Ok(ExternalKeyKind::P384)
+        } else {
+            Err(Error::Crypto(format!(
+                "unsupported EC curve for external signer: {curve}"
+            )))
+        };
+    }
+    Err(Error::Crypto(format!(
+        "unsupported signing key algorithm for external signer: {oid}"
+    )))
+}
+
+/// Convert the raw mechanism output into the CMS signature value type.
+trait FromRawSignature: Sized {
+    fn from_raw(raw: &[u8]) -> std::result::Result<Self, String>;
+}
+
+impl FromRawSignature for Signature {
+    fn from_raw(raw: &[u8]) -> std::result::Result<Self, String> {
+        Self::try_from(raw).map_err(|e| e.to_string())
+    }
+}
+
+impl FromRawSignature for p256::ecdsa::DerSignature {
+    fn from_raw(raw: &[u8]) -> std::result::Result<Self, String> {
+        let sig = p256::ecdsa::Signature::from_slice(raw).map_err(|e| e.to_string())?;
+        Ok(sig.to_der())
+    }
+}
+
+impl FromRawSignature for p384::ecdsa::DerSignature {
+    fn from_raw(raw: &[u8]) -> std::result::Result<Self, String> {
+        let sig = p384::ecdsa::Signature::from_slice(raw).map_err(|e| e.to_string())?;
+        Ok(sig.to_der())
+    }
+}
+
+/// Placeholder verifying key type for [`ExternalAdapter`] — the cms builder
+/// only carries it as a trait bound; the real verifying key lives in the
+/// token and is embedded in the certificate.
+#[derive(Clone)]
+struct StubVerifyingKey;
+
+/// Adapter so the CMS builder can drive an [`ExternalSigner`].
+struct ExternalAdapter<'a, Sig> {
+    signer: &'a dyn ExternalSigner,
+    sig_alg: AlgorithmIdentifierOwned,
+    _sig: std::marker::PhantomData<Sig>,
+}
+
+#[derive(Debug)]
+struct TokenSignError(String);
+
+impl std::fmt::Display for TokenSignError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for TokenSignError {}
+
+impl<Sig> Keypair for ExternalAdapter<'_, Sig> {
+    type VerifyingKey = StubVerifyingKey;
+    fn verifying_key(&self) -> StubVerifyingKey {
+        StubVerifyingKey
+    }
+}
+
+impl<Sig> DynSignatureAlgorithmIdentifier for ExternalAdapter<'_, Sig> {
+    fn signature_algorithm_identifier(&self) -> spki::Result<AlgorithmIdentifierOwned> {
+        Ok(self.sig_alg.clone())
+    }
+}
+
+impl<Sig: FromRawSignature> Signer<Sig> for ExternalAdapter<'_, Sig> {
+    fn try_sign(&self, msg: &[u8]) -> std::result::Result<Sig, signature::Error> {
+        let raw = self
+            .signer
+            .sign_attrs(msg)
+            .map_err(TokenSignError)
+            .map_err(signature::Error::from_source)?;
+        Sig::from_raw(&raw)
+            .map_err(TokenSignError)
+            .map_err(signature::Error::from_source)
+    }
+}
+
+/// Produce a detached CMS signature over `data` using an [`ExternalSigner`]
+/// (a PKCS#11 token or HSM).
+///
+/// The output is CAdES/PAdES-B-B (carries a `signing-certificate-v2`
+/// attribute). When `tsa_url` is `Some`, an RFC 3161 signature timestamp is
+/// fetched and embedded, yielding PAdES-B-T. Mirrors [`cms_sign`] but the
+/// SignedAttributes signature is performed inside the device.
+pub(crate) fn cms_sign_external(
+    data: &[u8],
+    signer: &dyn ExternalSigner,
+    tsa_url: Option<&str>,
+) -> Result<Vec<u8>> {
+    let cert_ders = signer.certificate_ders();
+    if cert_ders.is_empty() {
+        return Err(Error::Crypto(
+            "external signer supplied no certificates".into(),
+        ));
+    }
+    let cert_der = cert_ders[0].clone();
+    let cert = Certificate::from_der(&cert_der).map_err(crypto)?;
+
+    let sid = SignerIdentifier::IssuerAndSerialNumber(IssuerAndSerialNumber {
+        issuer: cert.tbs_certificate.issuer.clone(),
+        serial_number: cert.tbs_certificate.serial_number.clone(),
+    });
+    // Embed the whole chain supplied by the token (leaf first).
+    let cert_ders_owned: Vec<Vec<u8>> = cert_ders.to_vec();
+
+    let content_info = match detect_external_key_kind(&cert)? {
+        ExternalKeyKind::Rsa => {
+            let adapter = ExternalAdapter::<Signature> {
+                signer,
+                sig_alg: AlgorithmIdentifierOwned {
+                    oid: SHA_256_WITH_RSA_ENCRYPTION,
+                    parameters: None,
+                },
+                _sig: std::marker::PhantomData,
+            };
+            build_signed_data::<_, Signature>(
+                &adapter,
+                sha256_alg(),
+                Sha256::digest(data).as_slice(),
+                sid,
+                &cert_der,
+                &cert_ders_owned,
+            )?
+        }
+        ExternalKeyKind::P256 => {
+            let adapter = ExternalAdapter::<p256::ecdsa::DerSignature> {
+                signer,
+                sig_alg: AlgorithmIdentifierOwned {
+                    oid: ECDSA_WITH_SHA_256,
+                    parameters: None,
+                },
+                _sig: std::marker::PhantomData,
+            };
+            build_signed_data::<_, p256::ecdsa::DerSignature>(
+                &adapter,
+                sha256_alg(),
+                Sha256::digest(data).as_slice(),
+                sid,
+                &cert_der,
+                &cert_ders_owned,
+            )?
+        }
+        ExternalKeyKind::P384 => {
+            let adapter = ExternalAdapter::<p384::ecdsa::DerSignature> {
+                signer,
+                sig_alg: AlgorithmIdentifierOwned {
+                    oid: ECDSA_WITH_SHA_384,
+                    parameters: None,
+                },
+                _sig: std::marker::PhantomData,
+            };
+            build_signed_data::<_, p384::ecdsa::DerSignature>(
+                &adapter,
+                sha384_alg(),
+                Sha384::digest(data).as_slice(),
+                sid,
+                &cert_der,
+                &cert_ders_owned,
+            )?
+        }
+    };
+
+    match tsa_url {
+        Some(url) => apply_timestamp(content_info, url),
+        None => content_info.to_der().map_err(crypto),
+    }
+}
+
 /// Build the `signing-certificate-v2` (ESS) signed attribute over the DER of
 /// the signer certificate.
 fn signing_certificate_v2_attribute(cert_der: &[u8]) -> Result<Attribute> {

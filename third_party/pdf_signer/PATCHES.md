@@ -29,6 +29,30 @@
   Каталог перезаписывается одним инкрементальным обновлением вместе с AcroForm
   (`apply_catalog_updates` заменяет `apply_field_to_acroform`).
 
+## src/crypto.rs + src/sign.rs — внешние подписанты (PKCS#11 / HSM), v0.4.0
+
+Аддитивный патч: ничего из существующего кода не удалено и не изменено по
+поведению; старые ветки (`sign_pdf_bytes`, `sign_pdf_file`) работают как раньше.
+
+* `src/crypto.rs`
+  * Новый **публичный** трейт `ExternalSigner` (`certificate_ders()` +
+    `sign_attrs(attrs_der)`): ключ живёт вне процесса, CMS SignedAttributes
+    подписывает устройство. Возвращает сырой выход механизма: PKCS#1 v1.5
+    целиком (RSA, `CKM_SHA256_RSA_PKCS`) либо сырой `R || S` (ECDSA,
+    `CKM_ECDSA` по предвычисленному SHA-256/SHA-384).
+  * `pub(crate) fn cms_sign_external(...)` рядом с `cms_sign`: тот же
+    `build_signed_data` (signing-certificate-v2, B-B/B-T), но подпись
+    SignedAttributes делегируется устройству. Вид ключа определяется по SPKI
+    листа (RSA / P-256 / P-384; Ed25519 не поддерживается). OID кривой читается
+    из SPKI parameters вручную (owned `AlgorithmIdentifier<Any>` не даёт
+    `parameters_oid()`).
+* `src/sign.rs`
+  * Внутренний `KeySource` / `sign_pdf_impl`: общая логика пайплайна,
+    ветка `P12` = прежнее поведение, ветка `External` — новая.
+  * Новые публичные функции: `sign_pdf_bytes_external`, `sign_pdf_file_external`.
+* `src/lib.rs` — экспорт `ExternalSigner`, `sign_pdf_bytes_external`,
+  `sign_pdf_file_external` (аддитивно).
+
 Всё остальное — байт-в-байт upstream 0.3.3 (сверено `diff -rq`).
 Файлы `.cargo-ok`, `.cargo_vcs_info.json`, `Cargo.toml.orig`, `.zenodo.json`,
 `CITATION.cff` — метаданные оригинального пакета, оставлены для происхождения.

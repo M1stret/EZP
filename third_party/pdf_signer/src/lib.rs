@@ -6,6 +6,9 @@
 //! `signer`, removing the Java runtime dependency and the binary blob.
 //!
 //! ## What it does
+//! * [`sign_pdf_file_external`] / [`sign_pdf_bytes_external`]: the same, but the
+//!   SignedAttributes signature is performed by an external signer (PKCS#11
+//!   token / HSM) — the private key never enters this process.
 //! * [`sign_pdf_file`] / [`sign_pdf_bytes`]: append a signature field (optionally
 //!   with a visible appearance) and an `ETSI.CAdES.detached` CMS signature as an
 //!   **incremental update**, so any prior signature stays valid. Targets PAdES
@@ -38,8 +41,12 @@ mod tsa;
 mod util;
 mod verify;
 
+pub use crypto::ExternalSigner;
 pub use error::Error;
-pub use sign::{sign_pdf_bytes, sign_pdf_file, Appearance, PadesLevel, SignOptions};
+pub use sign::{
+    sign_pdf_bytes, sign_pdf_bytes_external, sign_pdf_file, sign_pdf_file_external, Appearance,
+    PadesLevel, SignOptions,
+};
 pub use trust::TrustStore;
 pub use verify::{
     verify_certificate_chain, verify_pdf_bytes, verify_pdf_bytes_with_roots, verify_pdf_file,

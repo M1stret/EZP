@@ -91,9 +91,21 @@ esign verify док.pdf [--report отчёт.pdf]   # .pdf → PDF-отчёт с
 esign verify-file документ.docx документ.docx.sig
 esign journal [--csv журнал.csv]
 esign cert-info
-esign doctor [--json]                 диагностика: каталог, сертификат, доверие, шрифт, журнал, TSA
+esign doctor [--json]                 диагностика: каталог, сертификат, доверие, шрифт, журнал, TSA, PKCS#11
 esign update-check [--json]           проверить обновления на GitHub Releases
+esign token-info --token <модуль> [--slot N] [--login] [--json]   токен PKCS#11: слоты, ключи, сертификаты
 ```
+
+Подписание ключом на токене (PKCS#11) — PDF и `.sig`; закрытый ключ не покидает токен:
+
+```text
+esign sign док.pdf --token /путь/к/libsofthsm2.so --key-label ezp-e2e-rsa
+esign sign-file док.docx --token /путь/к/eTPKCS11.dll --key-label МойКлюч [--slot 0]
+```
+
+PIN берётся из `ESIGN_TOKEN_PIN` или интерактивно (в аргументы не передаётся).
+Поддерживаются RSA (PKCS#1 v1.5, SHA-256/384) и ECDSA (P-256/P-384); ГОСТ нет.
+Полная инструкция: [docs/pkcs11.md](docs/pkcs11.md).
 
 Пароль: `ESIGN_KEY_PASSWORD`, stdin (одной строкой) или интерактивный ввод без эха.
 Каталог данных: `%APPDATA%\ESign` (Windows), `~/.esign` (Linux/macOS) или переменная `ESIGN_DATA_DIR`.
@@ -137,6 +149,7 @@ esign update-check [--json]           проверить обновления н
 | `audit.db` | SQLite, та же схема, та же формула `row_hash` (SHA-256 цепочка от GENESIS) | общая; старые БД без цепочки дозаполняются |
 | `revoked_fingerprints.txt` | по отпечатку на строку | общий |
 | `.sig` | CMS/PKCS#7 detached, NoAttributes (RSA-PKCS1v15 SHA-256 по данным) | взаимная проверка |
+| токены PKCS#11 | RSA-2048+, ECDSA P-256/P-384, `CKM_SHA256_RSA_PKCS` / `CKM_ECDSA` | подписание PDF/`.sig` ключом, не покидающим токен |
 | PDF (PAdES) | pyHanko ↔ pdf_signer | взаимная проверка (`tests/interop/run_interop.sh`) |
 
 Проверка интероперабельности (нужны Python с `pyhanko` и `cryptography`):
@@ -182,6 +195,7 @@ QR-код слева, если задан `verify_url`; цвет текста и
 * Нет Python, PyInstaller, `esign_secrets_rs` (его логика — `mlock`/`VirtualLock` + zeroize — перенесена в `esign-core::secret`).
 * TSA: проверка подписей с меткой времени выполняется, LTV/DSS вкладываются при `embed_validation_info`; PAdES-LTA — при `pades_lta` (нужен `tsa_url`).
 * DocMDP «без изменений» (P1) для первой подписи — применяется: подпись становится сертифицирующей, любые изменения документа после неё недопустимы. Настройка: `docmdp_no_changes` (включена по умолчанию).
+* PKCS#11 (v0.4.0): можно подписывать ключом на токене/HSM (`--token`, `--key-label`, `--slot`); сам токен выполняет `C_Sign`, публичная часть читается с него. ГОСТ-механизмы не поддерживаются; проверено на SoftHSM2.
 * Отчёт о проверке — `esign verify док.pdf --report отчёт.pdf`: полноценный PDF-отчёт с кириллицей (рендер в канву + растровая страница, открывается в любом просмотрщике). `--report отчёт.txt` даст текстовую версию.
 
 ## Ограничения текущей версии
@@ -193,7 +207,8 @@ QR-код слева, если задан `verify_url`; цвет текста и
 ## Безопасность
 
 * Пароль живёт только в памяти процесса: `mlock`/`VirtualLock`, зануление при удалении, 15-минутный TTL в GUI, блокировка после 3 ошибок (30 с → 10 мин).
-* Приватный ключ на диске — только внутри `cert.pfx` (PBES2/AES-256, 400k итераций).
+* Приватный ключ на диске — только внутри `cert.pfx` (PBES2/AES-256, 400k итераций); при подписании с токена (PKCS#11) ключ диска не касается вообще.
+* PIN токена — только через `ESIGN_TOKEN_PIN` или интерактивный ввод без эха; не в аргументах, `config.json` и журнале; живёт в памяти (`mlock`) и зануляется.
 * Журнал — append-only SQLite с SHA-256 хеш-цепочкой; `esign journal` проверяет целостность.
 * Перед подписанием PDF сканируется на активное содержимое (JavaScript, Launch, AA, RichMedia, EmbeddedFiles, OpenAction, URI).
 * Сканирование PDF и CMS-разбор — только чтение; никакой сети, кроме обращений к `tsa_url` при подписании с меткой времени.

@@ -1,0 +1,876 @@
+//! PKCS#11 — подпись ключом на токене/HSM; закрытый ключ не покидает устройство.
+//!
+//! * модуль (`.so` / `.dll`), номер слота и метка ключа — это **не** секреты,
+//!   они передаются в открытом виде;
+//! * PIN берётся из переменной `ESIGN_TOKEN_PIN` или интерактивного ввода
+//!   (без эха) и живёт в [`SecretHolder`] (mlock + zeroize). На диск PIN
+//!   не пишется, в журнал и `config.json` не попадает;
+//! * сертификат сначала ищется на токене (X.509; приоритет — совпадение
+//!   `CKA_ID` с `CKA_ID` закрытого ключа, затем совпадение метки, затем
+//!   единственный сертификат), иначе читается из файла `--cert`
+//!   (PEM — все блоки подряд, или DER);
+//! * поддерживаются **только** RSA (PKCS#1 v1.5 + SHA-256) и ECDSA
+//!   (P-256 + SHA-256, P-384 + SHA-384). ГОСТ-механизмы не поддерживаются.
+//!
+//! Мягкие отказы: если библиотеку модуля не удалось загрузить или токен не
+//! найден — возвращается понятная ошибка, данные не теряются.
+
+use std::path::{Path, PathBuf};
+
+use cryptoki::context::{CInitializeArgs, CInitializeFlags, Pkcs11};
+use cryptoki::error::{Error as Pkcs11Error, RvError};
+use cryptoki::mechanism::Mechanism;
+use cryptoki::object::{
+    Attribute, AttributeType, CertificateType, KeyType, ObjectClass, ObjectHandle,
+};
+use cryptoki::session::{Session, UserType};
+use cryptoki::slot::Slot;
+use cryptoki::types::AuthPin;
+use const_oid::ObjectIdentifier;
+use der::Decode;
+use sha2::{Digest, Sha256, Sha384};
+use x509_cert::Certificate;
+
+use crate::{CoreError, Result, SecretHolder};
+
+/// Переменная окружения с PIN токена.
+pub const PIN_ENV: &str = "ESIGN_TOKEN_PIN";
+
+/// Вид ключа на токене (по атрибутам закрытого ключа).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TokenKeyKind {
+    /// RSA (SHA-256 / PKCS#1 v1.5).
+    Rsa,
+    /// ECDSA P-256 (SHA-256).
+    EcdsaP256,
+    /// ECDSA P-384 (SHA-384).
+    EcdsaP384,
+}
+
+impl std::fmt::Display for TokenKeyKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            TokenKeyKind::Rsa => write!(f, "RSA"),
+            TokenKeyKind::EcdsaP256 => write!(f, "ECDSA P-256"),
+            TokenKeyKind::EcdsaP384 => write!(f, "ECDSA P-384"),
+        }
+    }
+}
+
+/// Параметры открытия токена (не секреты).
+#[derive(Debug, Clone)]
+pub struct TokenSpec {
+    /// Путь к модулю PKCS#11 (`/usr/lib/softhsm/libsofthsm2.so`,
+    /// `C:\Windows\System32\eTPKCS11.dll`, …).
+    pub module: PathBuf,
+    /// Числовой ID слота; `None` — первый слот со вставленным токеном.
+    pub slot: Option<u64>,
+    /// `CKA_LABEL` закрытого ключа (и сертификата, если он на токене).
+    pub key_label: String,
+    /// Необязательный файл с сертификатом (PEM или DER), если сертификат
+    /// на токене отсутствует или нужна явная цепочка.
+    pub cert_path: Option<PathBuf>,
+}
+
+/// Сведения об одном сертификате на токене (для `token-info`).
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct CertReport {
+    pub label: String,
+    pub subject: String,
+    pub issuer: String,
+    pub not_after: String,
+    pub fingerprint_sha256: String,
+}
+
+/// Сведения об одном слоте/токене (для `token-info`).
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct SlotReport {
+    pub slot_id: u64,
+    pub initialized: bool,
+    pub label: String,
+    pub model: String,
+    pub serial: String,
+    pub certs: Vec<CertReport>,
+    /// Метки закрытых ключей (заполняется только при входе по PIN).
+    pub private_key_labels: Vec<String>,
+}
+
+/// Инвентаризация модуля (для `esign token-info`).
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct TokenInventory {
+    pub module: PathBuf,
+    pub slots: Vec<SlotReport>,
+}
+
+/// ECDSA raw (R||S) → DER ECDSA-Sig-Value (для CMS `.sig` и verify).
+/// Для RSA возвращает вход без изменений.
+#[doc(hidden)]
+pub fn ecdsa_raw_to_der(
+    kind: TokenKeyKind,
+    raw: &[u8],
+) -> std::result::Result<Vec<u8>, String> {
+    match kind {
+        TokenKeyKind::Rsa => Ok(raw.to_vec()),
+        TokenKeyKind::EcdsaP256 => p256::ecdsa::Signature::from_slice(raw)
+            .map(|s| s.to_der().as_bytes().to_vec())
+            .map_err(|e| format!("ECDSA P-256 raw→DER: {e}")),
+        TokenKeyKind::EcdsaP384 => p384::ecdsa::Signature::from_slice(raw)
+            .map(|s| s.to_der().as_bytes().to_vec())
+            .map_err(|e| format!("ECDSA P-384 raw→DER: {e}")),
+    }
+}
+
+/// CKA_EC_POINT по PKCS#11 — DER-кодированная OCTET STRING, внутри которой
+/// лежит точка (так хранят SoftHSM и большинство токенов). Некоторые модули
+/// отдают сырую SEC1-точку — разворачиваем обёртку, если она есть.
+fn ec_point_bytes(attr: &[u8]) -> Vec<u8> {
+    match der::asn1::OctetString::from_der(attr) {
+        Ok(bytes) => bytes.as_bytes().to_vec(),
+        Err(_) => attr.to_vec(),
+    }
+}
+
+/// OID именных кривых (secp256r1 / secp384r1).
+const SECP_256_R_1: ObjectIdentifier =
+    ObjectIdentifier::new_unwrap("1.2.840.10045.3.1.7");
+const SECP_384_R_1: ObjectIdentifier =
+    ObjectIdentifier::new_unwrap("1.3.132.0.34");
+
+fn init_module(module: &Path) -> Result<Pkcs11> {
+    let pkcs11 = Pkcs11::new(module).map_err(|e| {
+        CoreError::Sign(format!("загрузка модуля {}: {e}", module.display()))
+    })?;
+    match pkcs11.initialize(CInitializeArgs::new(CInitializeFlags::OS_LOCKING_OK)) {
+        // Другая часть процесса уже вызвала C_Initialize — не страшно.
+        Ok(())
+        | Err(Pkcs11Error::Pkcs11(RvError::CryptokiAlreadyInitialized, _)) => Ok(pkcs11),
+        Err(e) => Err(CoreError::Sign(format!("C_Initialize: {e}"))),
+    }
+}
+
+fn select_slot(pkcs11: &Pkcs11, slot: Option<u64>) -> Result<Slot> {
+    let slots = pkcs11
+        .get_slots_with_token()
+        .map_err(|e| CoreError::Sign(format!("список слотов: {e}")))?;
+    if slots.is_empty() {
+        return Err(CoreError::NotFound(
+            "в модуле нет слотов со вставленным токеном".to_string(),
+        ));
+    }
+    match slot {
+        Some(id) => slots.into_iter().find(|s| s.id() == id).ok_or_else(|| {
+            CoreError::NotFound(format!("слот {id}: токен не вставлен или слот не существует"))
+        }),
+        None => Ok(slots.into_iter().next().expect("непусто")),
+    }
+}
+
+fn label_string(attr: Option<&Attribute>) -> String {
+    match attr {
+        Some(Attribute::Label(bytes)) => String::from_utf8_lossy(bytes)
+            .trim_end_matches(' ')
+            .to_string(),
+        _ => String::new(),
+    }
+}
+
+fn attr_value(attrs: &[Attribute], pred: impl Fn(&Attribute) -> bool) -> Option<Vec<u8>> {
+    attrs.iter().find(|a| pred(a)).map(|a| match a {
+        Attribute::Value(v) | Attribute::Id(v) | Attribute::EcPoint(v) | Attribute::Modulus(v) => {
+            v.clone()
+        }
+        _ => Vec::new(),
+    })
+}
+
+fn read_certs(session: &Session) -> Result<Vec<CertReport>> {
+    let handles = session
+        .find_objects(&[
+            Attribute::Class(ObjectClass::CERTIFICATE),
+            Attribute::CertificateType(CertificateType::X_509),
+        ])
+        .map_err(|e| CoreError::Sign(format!("поиск сертификатов: {e}")))?;
+    let mut out = Vec::new();
+    for h in handles {
+        let label = label_string(
+            session
+                .get_attributes(h, &[AttributeType::Label])
+                .ok()
+                .and_then(|v| v.into_iter().next())
+                .as_ref(),
+        );
+        let der = session
+            .get_attributes(h, &[AttributeType::Value])
+            .ok()
+            .and_then(|v| v.into_iter().next())
+            .and_then(|a| match a {
+                Attribute::Value(d) => Some(d),
+                _ => None,
+            });
+        let Some(der) = der else { continue };
+        match Certificate::from_der(&der) {
+            Ok(cert) => out.push(CertReport {
+                label,
+                subject: cert.tbs_certificate.subject.to_string(),
+                issuer: cert.tbs_certificate.issuer.to_string(),
+                not_after: cert.tbs_certificate.validity.not_after.to_string(),
+                fingerprint_sha256: crate::trust::fingerprint_of_der(&der),
+            }),
+            Err(_) => out.push(CertReport {
+                label,
+                subject: "(не читается)".to_string(),
+                issuer: String::new(),
+                not_after: String::new(),
+                fingerprint_sha256: crate::trust::fingerprint_of_der(&der),
+            }),
+        }
+    }
+    Ok(out)
+}
+
+fn read_private_key_labels(session: &Session) -> Result<Vec<String>> {
+    let handles = session
+        .find_objects(&[Attribute::Class(ObjectClass::PRIVATE_KEY)])
+        .map_err(|e| CoreError::Sign(format!("поиск ключей: {e}")))?;
+    let mut out = Vec::new();
+    for h in handles {
+        let attrs = session
+            .get_attributes(h, &[AttributeType::Label, AttributeType::KeyType])
+            .unwrap_or_default();
+        let label = label_string(attrs.iter().find(|a| matches!(a, Attribute::Label(_))));
+        let kind = attrs
+            .iter()
+            .find_map(|a| match a {
+                Attribute::KeyType(KeyType::RSA) => Some("RSA"),
+                Attribute::KeyType(KeyType::EC) => Some("EC"),
+                _ => None,
+            })
+            .unwrap_or("?");
+        out.push(format!("{label} ({kind})"));
+    }
+    Ok(out)
+}
+
+/// Инвентаризация модуля: слоты, токены, сертификаты (публичные).
+/// С PIN — дополнительно список меток закрытых ключей (проверяет и PIN).
+pub fn inventory(spec: &TokenSpec, pin: Option<&SecretHolder>) -> Result<TokenInventory> {
+    let pkcs11 = init_module(&spec.module)?;
+    let mut slots = Vec::new();
+    for slot in pkcs11
+        .get_slots_with_token()
+        .map_err(|e| CoreError::Sign(format!("список слотов: {e}")))?
+    {
+        if let Some(want) = spec.slot {
+            if slot.id() != want {
+                continue;
+            }
+        }
+        let ti = pkcs11
+            .get_token_info(slot)
+            .map_err(|e| CoreError::Sign(format!("C_GetTokenInfo: {e}")))?;
+        let mut report = SlotReport {
+            slot_id: slot.id(),
+            initialized: ti.token_initialized(),
+            label: ti.label().to_string(),
+            model: ti.model().to_string(),
+            serial: ti.serial_number().to_string(),
+            certs: Vec::new(),
+            private_key_labels: Vec::new(),
+        };
+        if report.initialized {
+            let session = pkcs11
+                .open_ro_session(slot)
+                .map_err(|e| CoreError::Sign(format!("открытие сессии: {e}")))?;
+            report.certs = read_certs(&session).unwrap_or_default();
+            if let Some(p) = pin {
+                if let Some(pin_str) = p.unlock() {
+                    session
+                        .login(UserType::User, Some(&AuthPin::from(pin_str)))
+                        .map_err(|e| CoreError::Sign(format!("вход по PIN (пользователь): {e}")))?;
+                    report.private_key_labels = read_private_key_labels(&session)?;
+                    let _ = session.logout();
+                }
+            }
+        }
+        slots.push(report);
+    }
+    Ok(TokenInventory {
+        module: spec.module.clone(),
+        slots,
+    })
+}
+
+/// Открытая сессия токена: ключ найден, PIN принят, сертификаты готовы.
+pub struct TokenSession {
+    session: Session,
+    key: ObjectHandle,
+    key_kind: TokenKeyKind,
+    cert_ders: Vec<Vec<u8>>,
+    token_label: String,
+    slot_id: u64,
+}
+
+impl TokenSession {
+    /// Открыть сессию, найти закрытый ключ по метке и сертификат(ы).
+    pub fn open(spec: &TokenSpec, pin: &SecretHolder) -> Result<Self> {
+        let pin_string = pin
+            .unlock()
+            .ok_or_else(|| CoreError::Sign("PIN токена не задан".to_string()))?;
+        let pkcs11 = init_module(&spec.module)?;
+        let slot = select_slot(&pkcs11, spec.slot)?;
+        let ti = pkcs11
+            .get_token_info(slot)
+            .map_err(|e| CoreError::Sign(format!("C_GetTokenInfo: {e}")))?;
+        let session = pkcs11
+            .open_ro_session(slot)
+            .map_err(|e| CoreError::Sign(format!("открытие сессии: {e}")))?;
+        session
+            .login(UserType::User, Some(&AuthPin::from(pin_string)))
+            .map_err(|e| CoreError::Sign(format!("вход по PIN (пользователь): {e}")))?;
+
+        let key = find_private_key(&session, &spec.key_label)?;
+        let key_kind = detect_key_kind(&session, key)?;
+        let cert_ders = load_certificates(&session, key, &spec.key_label, spec.cert_path.as_deref(), key_kind)?;
+
+        Ok(Self {
+            session,
+            key,
+            key_kind,
+            cert_ders,
+            token_label: ti.label().to_string(),
+            slot_id: slot.id(),
+        })
+    }
+
+    /// Вид ключа (RSA / ECDSA P-256 / ECDSA P-384).
+    pub fn key_kind(&self) -> TokenKeyKind {
+        self.key_kind
+    }
+
+    /// DER-сертификаты, лист первым (для встраивания в подпись).
+    pub fn certificate_ders(&self) -> &[Vec<u8>] {
+        &self.cert_ders
+    }
+
+    /// Метка токена (для журнала/сообщений).
+    pub fn token_label(&self) -> &str {
+        &self.token_label
+    }
+
+    /// ID слота (для журнала/сообщений).
+    pub fn slot_id(&self) -> u64 {
+        self.slot_id
+    }
+
+    /// Короткое описание «токен ‘x’, слот N, ключ ‘y’» для журнала.
+    pub fn describe(&self) -> String {
+        format!("токен ‘{}’, слот {}", self.token_label, self.slot_id)
+    }
+
+    /// Подписать произвольные данные (для отсоединённой подписи `.sig`).
+    pub fn sign_data(&self, data: &[u8]) -> std::result::Result<Vec<u8>, String> {
+        match self.key_kind {
+            TokenKeyKind::Rsa => self
+                .session
+                .sign(&Mechanism::Sha256RsaPkcs, self.key, data)
+                .map_err(|e| format!("C_Sign (CKM_SHA256_RSA_PKCS): {e}")),
+            TokenKeyKind::EcdsaP256 => self
+                .session
+                .sign(&Mechanism::Ecdsa, self.key, &Sha256::digest(data))
+                .map_err(|e| format!("C_Sign (CKM_ECDSA): {e}")),
+            TokenKeyKind::EcdsaP384 => self
+                .session
+                .sign(&Mechanism::Ecdsa, self.key, &Sha384::digest(data))
+                .map_err(|e| format!("C_Sign (CKM_ECDSA): {e}")),
+        }
+    }
+
+    /// Подписать DER-кодированные SignedAttributes (для CMS-подписи в pdf_signer).
+    /// Возвращает сырой выход механизма: PKCS#1 v1.5 целиком (RSA) или R||S (ECDSA).
+    pub fn sign_attrs(&self, attrs_der: &[u8]) -> std::result::Result<Vec<u8>, String> {
+        self.sign_data(attrs_der)
+    }
+}
+
+impl Drop for TokenSession {
+    fn drop(&mut self) {
+        let _ = self.session.logout();
+    }
+}
+
+fn find_private_key(session: &Session, label: &str) -> Result<ObjectHandle> {
+    let handles = session
+        .find_objects(&[
+            Attribute::Class(ObjectClass::PRIVATE_KEY),
+            Attribute::Label(label.as_bytes().to_vec()),
+        ])
+        .map_err(|e| CoreError::Sign(format!("поиск закрытого ключа ‘{label}’: {e}")))?;
+    match handles.len() {
+        0 => Err(CoreError::NotFound(format!(
+            "на токене не найден закрытый ключ с меткой ‘{label}’ (см. esign token-info)"
+        ))),
+        // Метки не обязаны быть уникальными — берём первый.
+        n => {
+            if n > 1 {
+                eprintln!("! на токене {n} закрытых ключа с меткой ‘{label}’ — используется первый");
+            }
+            Ok(handles[0])
+        }
+    }
+}
+
+fn detect_key_kind(session: &Session, key: ObjectHandle) -> Result<TokenKeyKind> {
+    let attrs = session
+        .get_attributes(key, &[AttributeType::KeyType, AttributeType::EcParams])
+        .map_err(|e| CoreError::Sign(format!("чтение атрибутов ключа: {e}")))?;
+    let mut kind = None;
+    let mut ec_params = None;
+    for a in &attrs {
+        match a {
+            Attribute::KeyType(KeyType::RSA) => kind = Some(TokenKeyKind::Rsa),
+            Attribute::KeyType(KeyType::EC) => kind = Some(TokenKeyKind::EcdsaP256), // уточним ниже
+            Attribute::EcParams(der) => ec_params = Some(der.clone()),
+            _ => {}
+        }
+    }
+    match kind {
+        Some(TokenKeyKind::Rsa) => Ok(TokenKeyKind::Rsa),
+        Some(_) => {
+            let der = ec_params.ok_or_else(|| {
+                CoreError::Sign("EC-ключ без атрибута EcParams — кривая неизвестна".to_string())
+            })?;
+            let oid = ObjectIdentifier::from_der(&der)
+                .map_err(|e| CoreError::Sign(format!("EcParams (OID кривой): {e}")))?;
+            if oid == SECP_256_R_1 {
+                Ok(TokenKeyKind::EcdsaP256)
+            } else if oid == SECP_384_R_1 {
+                Ok(TokenKeyKind::EcdsaP384)
+            } else {
+                Err(CoreError::Sign(format!(
+                    "неподдерживаемая кривая {oid} (поддерживаются P-256 и P-384)"
+                )))
+            }
+        }
+        None => Err(CoreError::Sign(
+            "неподдерживаемый тип ключа (ожидаются RSA или EC)".to_string(),
+        )),
+    }
+}
+
+/// Сертификаты: из файла, если задан, иначе с токена.
+/// В обоих случаях проверяется соответствие листа закрытому ключу.
+fn load_certificates(
+    session: &Session,
+    key: ObjectHandle,
+    key_label: &str,
+    cert_path: Option<&Path>,
+    key_kind: TokenKeyKind,
+) -> Result<Vec<Vec<u8>>> {
+    let key_attrs = session
+        .get_attributes(key, &[AttributeType::Id, AttributeType::Modulus, AttributeType::EcPoint])
+        .unwrap_or_default();
+    let key_id = attr_value(&key_attrs, |a| matches!(a, Attribute::Id(_)));
+
+    if let Some(path) = cert_path {
+        let raw = std::fs::read(path).map_err(|e| {
+            CoreError::NotFound(format!("сертификат {}: {e}", path.display()))
+        })?;
+        let ders = parse_cert_file(&raw)?;
+        if ders.is_empty() {
+            return Err(CoreError::Cert(format!(
+                "в {} нет сертификата",
+                path.display()
+            )));
+        }
+        if !cert_matches_key(session, key, key_label, &ders[0], key_kind) {
+            return Err(CoreError::Cert(format!(
+                "сертификат {} не соответствует закрытому ключу ‘{key_label}’ на токене",
+                path.display()
+            )));
+        }
+        return Ok(ders);
+    }
+
+    // С токена.
+    let handles = session
+        .find_objects(&[
+            Attribute::Class(ObjectClass::CERTIFICATE),
+            Attribute::CertificateType(CertificateType::X_509),
+        ])
+        .map_err(|e| CoreError::Sign(format!("поиск сертификатов на токене: {e}")))?;
+    if handles.is_empty() {
+        return Err(CoreError::NotFound(format!(
+            "на токене нет сертификата и не задан --cert (ключ ‘{key_label}’)"
+        )));
+    }
+    let mut entries: Vec<(String, Vec<u8>, Option<Vec<u8>>)> = Vec::new();
+    for h in handles {
+        let attrs = session
+            .get_attributes(h, &[AttributeType::Value, AttributeType::Label, AttributeType::Id])
+            .map_err(|e| CoreError::Sign(format!("чтение сертификата: {e}")))?;
+        let mut der = None;
+        let mut label = String::new();
+        let mut id = None;
+        for a in &attrs {
+            match a {
+                Attribute::Value(d) => der = Some(d.clone()),
+                Attribute::Label(l) => {
+                    label = String::from_utf8_lossy(l).trim_end_matches(' ').to_string()
+                }
+                Attribute::Id(i) => id = Some(i.clone()),
+                _ => {}
+            }
+        }
+        // Молча пропускаем пустые/нечитаемые объекты: на токене могут оказаться
+        // плейсхолдеры от прерванных операций (пустое CKA_VALUE) — они не должны
+        // ломать всю цепочку.
+        if let Some(der) = der {
+            if !der.is_empty() && Certificate::from_der(&der).is_ok() {
+                entries.push((label, der, id));
+            }
+        }
+    }
+    if entries.is_empty() {
+        return Err(CoreError::NotFound(
+            "на токене не нашлось читаемого X.509 сертификата".to_string(),
+        ));
+    }
+
+    // Выбор листа: по CKA_ID, затем по метке, затем единственный сертификат.
+    let pick_by = |pred: &dyn Fn(&(String, Vec<u8>, Option<Vec<u8>>)) -> bool| {
+        entries.iter().position(|e| pred(e))
+    };
+    let leaf_idx = key_id
+        .as_ref()
+        .and_then(|kid| pick_by(&|e| e.2.as_ref() == Some(kid)))
+        .or_else(|| pick_by(&|e| e.0 == key_label))
+        .or_else(|| if entries.len() == 1 { Some(0) } else { None })
+        .ok_or_else(|| {
+            let labels: Vec<&str> = entries.iter().map(|e| e.0.as_str()).collect();
+            CoreError::NotFound(format!(
+                "не удалось сопоставить ключ ‘{key_label}’ с сертификатом на токене (есть: {}). Укажите --cert.",
+                labels.join(", ")
+            ))
+        })?;
+
+    // В подпись встраиваем только лист и его цепочку издателей: посторонние
+    // сертификаты на токене (не связанные с листом) в .sig попадать не должны.
+    let mut ordered: Vec<Vec<u8>> = vec![entries[leaf_idx].1.clone()];
+    let mut used = vec![leaf_idx];
+    let mut current = Certificate::from_der(&entries[leaf_idx].1)
+        .map_err(|e| CoreError::Cert(format!("лист «{key_label}»: {e}")))?;
+    loop {
+        if current.tbs_certificate.issuer == current.tbs_certificate.subject {
+            break; // самоподписанный — цепочка закончена
+        }
+        let issuer = current.tbs_certificate.issuer.clone();
+        let next = entries
+            .iter()
+            .enumerate()
+            .find_map(|(i, (_, der, _))| {
+                if used.contains(&i) {
+                    return None;
+                }
+                let c = Certificate::from_der(der).ok()?;
+                if c.tbs_certificate.subject == issuer {
+                    Some((i, c, der.clone()))
+                } else {
+                    None
+                }
+            });
+        match next {
+            Some((i, cert, der)) => {
+                used.push(i);
+                ordered.push(der);
+                current = cert;
+            }
+            None => break,
+        }
+    }
+    if !cert_matches_key(session, key, key_label, &ordered[0], key_kind) {
+        return Err(CoreError::Cert(format!(
+            "сертификат на токене не соответствует закрытому ключу ‘{key_label}’"
+        )));
+    }
+    Ok(ordered)
+}
+
+/// PEM (все сертификаты подряд) или одиночный DER.
+fn parse_cert_file(raw: &[u8]) -> Result<Vec<Vec<u8>>> {
+    if let Ok(text) = std::str::from_utf8(raw) {
+        if text.contains("-----BEGIN CERTIFICATE-----") {
+            let ders: Vec<Vec<u8>> = pem::parse_many(text.as_bytes())
+                .map_err(|e| CoreError::Cert(format!("разбор PEM: {e}")))?
+                .into_iter()
+                .map(|p| p.into_contents())
+                .collect();
+            if ders.is_empty() {
+                return Err(CoreError::Cert("в файле нет сертификатов (PEM)".to_string()));
+            }
+            return Ok(ders);
+        }
+    }
+    // DER: один сертификат.
+    Certificate::from_der(raw).map_err(|e| CoreError::Cert(format!("разбор DER: {e}")))?;
+    Ok(vec![raw.to_vec()])
+}
+
+fn cert_matches_key(
+    session: &Session,
+    key: ObjectHandle,
+    key_label: &str,
+    cert_der: &[u8],
+    key_kind: TokenKeyKind,
+) -> bool {
+    let Ok(cert) = Certificate::from_der(cert_der) else {
+        return false;
+    };
+    let spki = &cert.tbs_certificate.subject_public_key_info;
+    let pub_bits = spki.subject_public_key.raw_bytes();
+    // Материал сравнения берём с ПУБЛИЧНОГО ключа с тем же CKA_ID (или меткой):
+    // EC-приватный ключ не несёт CKA_EC_POINT (это атрибут публичного ключа).
+    // RSA-приватный несёт CKA_MODULUS, но публичный объект — универсальный путь.
+    let priv_attrs = session
+        .get_attributes(key, &[AttributeType::Id])
+        .unwrap_or_default();
+    let key_id = attr_value(&priv_attrs, |a| matches!(a, Attribute::Id(_)));
+    let pub_handle = key_id
+        .as_ref()
+        .and_then(|id| {
+            session
+                .find_objects(&[
+                    Attribute::Class(ObjectClass::PUBLIC_KEY),
+                    Attribute::Id(id.clone()),
+                ])
+                .ok()
+                .and_then(|h| h.into_iter().next())
+        })
+        .or_else(|| {
+            session
+                .find_objects(&[
+                    Attribute::Class(ObjectClass::PUBLIC_KEY),
+                    Attribute::Label(key_label.as_bytes().to_vec()),
+                ])
+                .ok()
+                .and_then(|h| h.into_iter().next())
+        })
+        .unwrap_or(key);
+    let attrs = session
+        .get_attributes(pub_handle, &[AttributeType::Modulus, AttributeType::EcPoint])
+        .unwrap_or_default();
+    match key_kind {
+        TokenKeyKind::Rsa => {
+            let Some(modulus) = attrs.iter().find_map(|a| match a {
+                Attribute::Modulus(m) => Some(m.clone()),
+                _ => None,
+            }) else {
+                return false;
+            };
+            // DER INTEGER может иметь ведущий ноль; сравниваем без ведущих нулей.
+            fn trim(b: &[u8]) -> &[u8] {
+                let mut start = 0;
+                while start + 1 < b.len() && b[start] == 0 {
+                    start += 1;
+                }
+                &b[start..]
+            }
+            // pub_bits — это BIT STRING содержимое SPKI: DER SEQUENCE { n INTEGER, e INTEGER }
+            let Ok((cert_n, _)) = parse_rsa_public_key(pub_bits) else {
+                return false;
+            };
+            trim(&cert_n) == trim(&modulus)
+        }
+        TokenKeyKind::EcdsaP256 | TokenKeyKind::EcdsaP384 => {
+            let Some(point) = attrs.iter().find_map(|a| match a {
+                Attribute::EcPoint(p) => Some(p.clone()),
+                _ => None,
+            }) else {
+                return false;
+            };
+            pub_bits == ec_point_bytes(&point).as_slice()
+        }
+    }
+}
+
+/// Разобрать DER SEQUENCE { modulus INTEGER, publicExponent INTEGER } → (n, e).
+fn parse_rsa_public_key(der: &[u8]) -> Result<(Vec<u8>, Vec<u8>)> {
+    fn take_tlv(input: &[u8]) -> Result<(u8, &[u8], &[u8])> {
+        if input.len() < 2 {
+            return Err(CoreError::Cert("усечённый DER RSAPublicKey".to_string()));
+        }
+        let tag = input[0];
+        let len_byte = input[1];
+        let (len, header) = if len_byte & 0x80 == 0 {
+            ((len_byte & 0x7f) as usize, 2)
+        } else {
+            let n = (len_byte & 0x7f) as usize;
+            if input.len() < 2 + n {
+                return Err(CoreError::Cert("усечённый DER RSAPublicKey".to_string()));
+            }
+            let mut len = 0usize;
+            for b in &input[2..2 + n] {
+                len = (len << 8) | u8::from(*b) as usize;
+            }
+            (len, 2 + n)
+        };
+        if input.len() < header + len {
+            return Err(CoreError::Cert("усечённый DER RSAPublicKey".to_string()));
+        }
+        Ok((tag, &input[header..header + len], &input[header + len..]))
+    }
+    let (tag, body, _) = take_tlv(der)?;
+    if tag != 0x30 {
+        return Err(CoreError::Cert("RSAPublicKey: не SEQUENCE".to_string()));
+    }
+    let (n_tag, n, rest) = take_tlv(body)?;
+    if n_tag != 0x02 {
+        return Err(CoreError::Cert("RSAPublicKey: modulus не INTEGER".to_string()));
+    }
+    let (e_tag, e, _rest) = take_tlv(rest)?;
+    if e_tag != 0x02 {
+        return Err(CoreError::Cert("RSAPublicKey: exponent не INTEGER".to_string()));
+    }
+    Ok((n.to_vec(), e.to_vec()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ecdsa_raw_to_der_passthrough_rsa() {
+        let raw = b"\x01\x02\x03\x04";
+        assert_eq!(ecdsa_raw_to_der(TokenKeyKind::Rsa, raw).unwrap(), raw);
+    }
+
+    #[test]
+    fn ecdsa_raw_to_der_p256_roundtrip() {
+        // Заведомо валидная пара R||S (64 байта).
+        let raw = [7u8; 64];
+        let der = ecdsa_raw_to_der(TokenKeyKind::EcdsaP256, &raw).unwrap();
+        let parsed = p256::ecdsa::DerSignature::from_bytes(&der).expect("DER должен разбираться");
+        assert_eq!(parsed.as_bytes(), der.as_slice());
+    }
+
+    #[test]
+    fn ecdsa_raw_to_der_p384_roundtrip() {
+        let raw = [9u8; 96];
+        let der = ecdsa_raw_to_der(TokenKeyKind::EcdsaP384, &raw).unwrap();
+        let parsed = p384::ecdsa::DerSignature::from_bytes(&der).expect("DER должен разбираться");
+        assert_eq!(parsed.as_bytes(), der.as_slice());
+    }
+
+    #[test]
+    fn ecdsa_raw_to_der_rejects_bad_len() {
+        assert!(ecdsa_raw_to_der(TokenKeyKind::EcdsaP256, &[1u8; 10]).is_err());
+        assert!(ecdsa_raw_to_der(TokenKeyKind::EcdsaP384, &[1u8; 10]).is_err());
+    }
+
+    #[test]
+    fn parse_cert_file_pem_chain() {
+        // Настоящий самоподписанный сертификат (фикстура, сгенерирована OpenSSL).
+        let pem = concat!(
+            "-----BEGIN CERTIFICATE-----\n",
+            "MIIDITCCAgmgAwIBAgIUWqEGUyQpVdlR2y5sOoRLF+01LEIwDQYJKoZIhvcNAQEL\n",
+            "BQAwIDEeMBwGA1UEAwwVZXpwLXVuaXQtdGVzdC1maXh0dXJlMB4XDTI2MTIwOTA2\n",
+            "MTgxNVoXDTM2MTIwNjA2MTgxNVowIDEeMBwGA1UEAwwVZXpwLXVuaXQtdGVzdC1m\n",
+            "aXh0dXJlMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEArOH7gm33LIUE\n",
+            "9JKQ4BCdcOiPzaeGXoUMTT7TIKca7Nh4JH12+nKPtNrbJl/w8cH/TqO8c7t24mqS\n",
+            "/LzvYvo3fEFM+TF0asm2RnQ8W9TFj7Dm2qS6AF/oUaKOUEK9U+tnbL0LdGh3FSk3\n",
+            "gri+QoakxC28r7OaVZDyoHy9ptzK6vmy6gvT/1ciCP0oVVPdz9dE4bgD+zLQ+xW3\n",
+            "gwzDojRfhE25NqVsZJzxoUb8QPo2UXP/Qu80Bo6XPfDaLq48Z13RKbTPToc/DO+6\n",
+            "tq8RyjAb+aaO0zxlqVuHjU4DN8F4Z0HHOTft7hHOncPCAmrUfCG86CyADQ/RBXFB\n",
+            "8q4OWrE7/QIDAQABo1MwUTAdBgNVHQ4EFgQUk/MgJWuJfhh3Qbx3FdZot89fyS0w\n",
+            "HwYDVR0jBBgwFoAUk/MgJWuJfhh3Qbx3FdZot89fyS0wDwYDVR0TAQH/BAUwAwEB\n",
+            "/zANBgkqhkiG9w0BAQsFAAOCAQEAgWLkp0YWMBBElLNc5/uVNAeJtBpVqDiwBTtA\n",
+            "kLaYrJatYf34Hf57buAbjOFg51zj8Xk3zWuyq+G4BQj78rwSWuPGGRH0yIE5pC0w\n",
+            "cr+NnCKEBdkY/NSRyCE7RAp9UC4uyXahw7FSwoKK3eHFDErP8SDdiEnM5tldeuUo\n",
+            "WSqs/aS+hHlyA/jxvQHb6bslF3iXLgFFCCjckSaYC9uZX27JpQ//V7RXt9vDp8mF\n",
+            "LFXvJV/iaJb0lUcIbUtgF0wQcvKARTRlguSvYBUef1RQzthocmGQyzPLin4OnKsY\n",
+            "qOfgBtdPgMqD+JliI/OibvUslnwc2elSUCN+i5p7PhSEG23zPQ==\n",
+            "-----END CERTIFICATE-----\n",
+            "-----BEGIN CERTIFICATE-----\n",
+            "MIIDITCCAgmgAwIBAgIUWqEGUyQpVdlR2y5sOoRLF+01LEIwDQYJKoZIhvcNAQEL\n",
+            "BQAwIDEeMBwGA1UEAwwVZXpwLXVuaXQtdGVzdC1maXh0dXJlMB4XDTI2MTIwOTA2\n",
+            "MTgxNVoXDTM2MTIwNjA2MTgxNVowIDEeMBwGA1UEAwwVZXpwLXVuaXQtdGVzdC1m\n",
+            "aXh0dXJlMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEArOH7gm33LIUE\n",
+            "9JKQ4BCdcOiPzaeGXoUMTT7TIKca7Nh4JH12+nKPtNrbJl/w8cH/TqO8c7t24mqS\n",
+            "/LzvYvo3fEFM+TF0asm2RnQ8W9TFj7Dm2qS6AF/oUaKOUEK9U+tnbL0LdGh3FSk3\n",
+            "gri+QoakxC28r7OaVZDyoHy9ptzK6vmy6gvT/1ciCP0oVVPdz9dE4bgD+zLQ+xW3\n",
+            "gwzDojRfhE25NqVsZJzxoUb8QPo2UXP/Qu80Bo6XPfDaLq48Z13RKbTPToc/DO+6\n",
+            "tq8RyjAb+aaO0zxlqVuHjU4DN8F4Z0HHOTft7hHOncPCAmrUfCG86CyADQ/RBXFB\n",
+            "8q4OWrE7/QIDAQABo1MwUTAdBgNVHQ4EFgQUk/MgJWuJfhh3Qbx3FdZot89fyS0w\n",
+            "HwYDVR0jBBgwFoAUk/MgJWuJfhh3Qbx3FdZot89fyS0wDwYDVR0TAQH/BAUwAwEB\n",
+            "/zANBgkqhkiG9w0BAQsFAAOCAQEAgWLkp0YWMBBElLNc5/uVNAeJtBpVqDiwBTtA\n",
+            "kLaYrJatYf34Hf57buAbjOFg51zj8Xk3zWuyq+G4BQj78rwSWuPGGRH0yIE5pC0w\n",
+            "cr+NnCKEBdkY/NSRyCE7RAp9UC4uyXahw7FSwoKK3eHFDErP8SDdiEnM5tldeuUo\n",
+            "WSqs/aS+hHlyA/jxvQHb6bslF3iXLgFFCCjckSaYC9uZX27JpQ//V7RXt9vDp8mF\n",
+            "LFXvJV/iaJb0lUcIbUtgF0wQcvKARTRlguSvYBUef1RQzthocmGQyzPLin4OnKsY\n",
+            "qOfgBtdPgMqD+JliI/OibvUslnwc2elSUCN+i5p7PhSEG23zPQ==\n",
+            "-----END CERTIFICATE-----\n"
+        );
+        let ders = parse_cert_file(pem.as_bytes()).unwrap();
+        assert_eq!(ders.len(), 2);
+        for d in &ders {
+            Certificate::from_der(d).expect("каждый PEM-блок должен быть валидным DER-сертификатом");
+        }
+    }
+
+    #[test]
+    fn parse_cert_file_der_single() {
+        // DER напрямую: тот же сертификат-фикстура, извлечённый из PEM.
+        let pem_text = concat!(
+            "-----BEGIN CERTIFICATE-----\n",
+            "MIIDITCCAgmgAwIBAgIUWqEGUyQpVdlR2y5sOoRLF+01LEIwDQYJKoZIhvcNAQEL\n",
+            "BQAwIDEeMBwGA1UEAwwVZXpwLXVuaXQtdGVzdC1maXh0dXJlMB4XDTI2MTIwOTA2\n",
+            "MTgxNVoXDTM2MTIwNjA2MTgxNVowIDEeMBwGA1UEAwwVZXpwLXVuaXQtdGVzdC1m\n",
+            "aXh0dXJlMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEArOH7gm33LIUE\n",
+            "9JKQ4BCdcOiPzaeGXoUMTT7TIKca7Nh4JH12+nKPtNrbJl/w8cH/TqO8c7t24mqS\n",
+            "/LzvYvo3fEFM+TF0asm2RnQ8W9TFj7Dm2qS6AF/oUaKOUEK9U+tnbL0LdGh3FSk3\n",
+            "gri+QoakxC28r7OaVZDyoHy9ptzK6vmy6gvT/1ciCP0oVVPdz9dE4bgD+zLQ+xW3\n",
+            "gwzDojRfhE25NqVsZJzxoUb8QPo2UXP/Qu80Bo6XPfDaLq48Z13RKbTPToc/DO+6\n",
+            "tq8RyjAb+aaO0zxlqVuHjU4DN8F4Z0HHOTft7hHOncPCAmrUfCG86CyADQ/RBXFB\n",
+            "8q4OWrE7/QIDAQABo1MwUTAdBgNVHQ4EFgQUk/MgJWuJfhh3Qbx3FdZot89fyS0w\n",
+            "HwYDVR0jBBgwFoAUk/MgJWuJfhh3Qbx3FdZot89fyS0wDwYDVR0TAQH/BAUwAwEB\n",
+            "/zANBgkqhkiG9w0BAQsFAAOCAQEAgWLkp0YWMBBElLNc5/uVNAeJtBpVqDiwBTtA\n",
+            "kLaYrJatYf34Hf57buAbjOFg51zj8Xk3zWuyq+G4BQj78rwSWuPGGRH0yIE5pC0w\n",
+            "cr+NnCKEBdkY/NSRyCE7RAp9UC4uyXahw7FSwoKK3eHFDErP8SDdiEnM5tldeuUo\n",
+            "WSqs/aS+hHlyA/jxvQHb6bslF3iXLgFFCCjckSaYC9uZX27JpQ//V7RXt9vDp8mF\n",
+            "LFXvJV/iaJb0lUcIbUtgF0wQcvKARTRlguSvYBUef1RQzthocmGQyzPLin4OnKsY\n",
+            "qOfgBtdPgMqD+JliI/OibvUslnwc2elSUCN+i5p7PhSEG23zPQ==\n",
+            "-----END CERTIFICATE-----\n"
+        );
+        let der_bytes = pem::parse_many(pem_text)
+            .expect("фикстура декодируется")
+            .into_iter()
+            .next()
+            .expect("ровно один блок")
+            .into_contents();
+        let ders = parse_cert_file(&der_bytes).unwrap();
+        assert_eq!(ders, vec![der_bytes]);
+    }
+
+    #[test]
+    fn parse_cert_file_rejects_garbage() {
+        assert!(parse_cert_file(b"definitely not a cert").is_err());
+        assert!(parse_cert_file(b"").is_err());
+    }
+}
+
+#[cfg(test)]
+mod ec_point_tests {
+    use super::*;
+
+    #[test]
+    fn ec_point_bytes_unwraps_der_octet_string() {
+        // Сырая SEC1-точка P-256: 04 || X || Y (65 байт).
+        let point: Vec<u8> = std::iter::once(0x04)
+            .chain(std::iter::repeat(0xAA).take(64))
+            .collect();
+        assert_eq!(ec_point_bytes(&point), point);
+        // DER OCTET STRING (0x04, len=0x41) с той же точкой — формат SoftHSM.
+        let mut wrapped = vec![0x04, 0x41];
+        wrapped.extend_from_slice(&point);
+        assert_eq!(ec_point_bytes(&wrapped), point);
+    }
+}

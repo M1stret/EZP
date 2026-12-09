@@ -2,10 +2,11 @@
 //!
 //! ```text
 //! esign generate                          # создать ключ и сертификат
-//! esign sign <pdf> [out.pdf] [--invisible] [--allow-active]
-//! esign batch <папка> [--invisible] [--allow-active]
-//! esign batch-files <папка>               # произвольные файлы → signed/<имя>.sig
-//! esign sign-file <файл>                  # → <файл>.sig
+//! esign sign <pdf> [out.pdf] [--invisible] [--allow-active] [--token <module.so> --key-label <метка> [--slot N] [--cert <cert.pem>]]
+//! esign batch <папка> [--invisible] [--allow-active] [--token <module.so> --key-label <метка> [--slot N] [--cert <cert.pem>]]
+//! esign batch-files <папка> [--token <module.so> --key-label <метка>]   # произвольные файлы → signed/<имя>.sig
+//! esign sign-file <файл> [--token <module.so> --key-label <метка>]      # → <файл>.sig
+//! esign token-info --token <module.so> [--slot N] [--login]             # слоты/сертификаты/ключи токена (PIN из ESIGN_TOKEN_PIN)
 //! esign verify <pdf> [--report <отчёт.pdf>]
 //! esign verify-file <файл> <файл.sig>
 //! esign journal [--csv <файл>]            # журнал + проверка цепочки
@@ -19,6 +20,11 @@
 //!
 //! Пароль: переменная `ESIGN_KEY_PASSWORD` или интерактивный ввод
 //! (rpassword-стиль: без эха). В файлах паролей нет.
+//!
+//! Токен (PKCS#11): `--token <модуль> --key-label <метка>`; PIN — переменная
+//! `ESIGN_TOKEN_PIN` или интерактивный ввод без эха. PIN никогда не сохраняется
+//! и не передаётся аргументами командной строки. Сертификат берётся с токена
+//! (CKA_ID/метка/единственный), иначе — из `--cert <файл.pem|der>`.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -46,6 +52,8 @@ enum Commands {
         invisible: bool,
         #[arg(long)]
         allow_active: bool,
+        #[command(flatten)]
+        token: TokenArgs,
     },
     /// Пакетное подписание папки с PDF
     Batch {
@@ -54,11 +62,36 @@ enum Commands {
         invisible: bool,
         #[arg(long)]
         allow_active: bool,
+        #[command(flatten)]
+        token: TokenArgs,
     },
     /// Пакетная отсоединённая подпись произвольных файлов → <папка>/signed/<имя>.sig
-    BatchFiles { folder: PathBuf },
+    BatchFiles {
+        folder: PathBuf,
+        #[command(flatten)]
+        token: TokenArgs,
+    },
     /// Отсоединённая подпись любого файла → <файл>.sig
-    SignFile { input: PathBuf },
+    SignFile {
+        input: PathBuf,
+        #[command(flatten)]
+        token: TokenArgs,
+    },
+    /// Показать слоты и токен(ы) модуля PKCS#11: сертификаты, метки ключей
+    TokenInfo {
+        /// Путь к модулю PKCS#11
+        #[arg(long)]
+        token: PathBuf,
+        /// Показать только этот слот
+        #[arg(long)]
+        slot: Option<u64>,
+        /// Войти по PIN (из ESIGN_TOKEN_PIN) и показать метки закрытых ключей
+        #[arg(long)]
+        login: bool,
+        /// Вывести JSON вместо человекочитаемого текста
+        #[arg(long)]
+        json: bool,
+    },
     /// Проверить PDF (+ опционально PDF-отчёт)
     Verify {
         input: PathBuf,
@@ -74,7 +107,7 @@ enum Commands {
     },
     /// Сведения о сертификате
     CertInfo,
-    /// Диагностика: каталог данных, сертификат, доверие, шрифт, журнал, TSA
+    /// Диагностика: каталог данных, сертификат, доверие, шрифт, журнал, TSA, PKCS#11 (ESIGN_TOKEN_MODULE)
     Doctor {
         /// Вывести JSON вместо человекочитаемого текста
         #[arg(long)]
@@ -86,6 +119,48 @@ enum Commands {
         #[arg(long)]
         json: bool,
     },
+}
+
+/// Аргументы доступа к токену PKCS#11 (общие для команд подписи).
+#[derive(clap::Args, Debug, Clone)]
+struct TokenArgs {
+    /// Путь к модулю PKCS#11 (libsofthsm2.so / eTPKCS11.dll / …).
+    /// Если задан — подпись выполняется ключом на токене, cert.pfx не используется.
+    #[arg(long)]
+    token: Option<PathBuf>,
+    /// Метка (CKA_LABEL) закрытого ключа на токене.
+    #[arg(long, requires = "token")]
+    key_label: Option<String>,
+    /// Числовой ID слота (по умолчанию — первый слот со вставленным токеном).
+    #[arg(long, requires = "token")]
+    slot: Option<u64>,
+    /// Файл сертификата (PEM или DER), если на токене его нет.
+    /// Можно указать цепочку в PEM (лист первым).
+    #[arg(long, requires = "token")]
+    cert: Option<PathBuf>,
+}
+
+impl TokenArgs {
+    fn spec(&self) -> Result<Option<esign_core::pkcs11::TokenSpec>, String> {
+        match &self.token {
+            None => Ok(None),
+            Some(module) => {
+                if !module.exists() {
+                    return Err(format!("модуль PKCS#11 не найден: {}", module.display()));
+                }
+                let key_label = self
+                    .key_label
+                    .clone()
+                    .ok_or_else(|| "с --token укажите --key-label <метка закрытого ключа>".to_string())?;
+                Ok(Some(esign_core::pkcs11::TokenSpec {
+                    module: module.clone(),
+                    slot: self.slot,
+                    key_label,
+                    cert_path: self.cert.clone(),
+                }))
+            }
+        }
+    }
 }
 
 fn main() -> ExitCode {
@@ -104,18 +179,19 @@ fn run(cmd: Commands) -> Result<u8, u8> {
 
     match cmd {
         Commands::Generate => cmd_generate(&cfg),
-        Commands::Sign { input, output, invisible, allow_active } => {
-            cmd_sign(&cfg, &input, &output, invisible, allow_active)
+        Commands::Sign { input, output, invisible, allow_active, token } => {
+            cmd_sign(&cfg, &input, &output, invisible, allow_active, &token)
         }
-        Commands::Batch { folder, invisible, allow_active } => {
-            cmd_batch(&cfg, &folder, invisible, allow_active)
+        Commands::Batch { folder, invisible, allow_active, token } => {
+            cmd_batch(&cfg, &folder, invisible, allow_active, &token)
         }
-        Commands::SignFile { input } => cmd_sign_file(&cfg, &input),
+        Commands::SignFile { input, token } => cmd_sign_file(&cfg, &input, &token),
+        Commands::TokenInfo { token, slot, login, json } => cmd_token_info(&token, slot, login, json),
         Commands::Verify { input, report } => cmd_verify(&cfg, &input, report.as_deref()),
         Commands::VerifyFile { input, sig } => cmd_verify_file(&cfg, &input, &sig),
         Commands::Journal { csv } => cmd_journal(csv.as_deref()),
         Commands::CertInfo => cmd_cert_info(&cfg),
-        Commands::BatchFiles { folder } => cmd_batch_files(&cfg, &folder),
+        Commands::BatchFiles { folder, token } => cmd_batch_files(&cfg, &folder, &token),
         Commands::Doctor { json } => cmd_doctor(&cfg, json),
         Commands::UpdateCheck { json } => cmd_update_check(json),
     }
@@ -183,6 +259,33 @@ fn doctor_report(cfg: &Config) -> serde_json::Value {
         }
     };
 
+    // PKCS#11 (необязательно): модуль из ESIGN_TOKEN_MODULE — только публичная инвентаризация,
+    // без PIN и без входа. Не задан — секция { configured: false }, проблемой не считается.
+    let pkcs11 = match std::env::var("ESIGN_TOKEN_MODULE") {
+        Ok(module) if !module.trim().is_empty() => {
+            let spec = esign_core::pkcs11::TokenSpec {
+                module: PathBuf::from(module.trim()),
+                slot: std::env::var("ESIGN_TOKEN_SLOT").ok().and_then(|v| v.trim().parse::<u64>().ok()),
+                key_label: String::new(),
+                cert_path: None,
+            };
+            match esign_core::pkcs11::inventory(&spec, None) {
+                Ok(inv) => serde_json::json!({
+                    "configured": true,
+                    "module": module,
+                    "reachable": true,
+                    "slots_with_token": inv.slots.len(),
+                    "certificates": inv.slots.iter().map(|sl| sl.certs.len()).sum::<usize>(),
+                }),
+                Err(e) => {
+                    problems += 1;
+                    serde_json::json!({ "configured": true, "module": module, "reachable": false, "error": e.to_string() })
+                }
+            }
+        }
+        _ => serde_json::json!({ "configured": false }),
+    };
+
     let tsa_url = cfg.tsa_url.trim().to_string();
     let tsa = if tsa_url.is_empty() {
         serde_json::json!({ "configured": false })
@@ -213,6 +316,7 @@ fn doctor_report(cfg: &Config) -> serde_json::Value {
         "audit": audit,
         "font": font,
         "tsa": tsa,
+        "pkcs11": pkcs11,
         "problems": problems,
         "ok": problems == 0,
     })
@@ -299,6 +403,24 @@ fn cmd_doctor(cfg: &Config, json: bool) -> Result<u8, u8> {
             "TSA            : ✗ {} недоступен{}",
             tsa["url"].as_str().unwrap_or(""),
             tsa["error"].as_str().map(|e| format!(": {e}")).unwrap_or_else(|| "".to_string())
+        );
+    }
+
+    let pkcs11 = &report["pkcs11"];
+    if !pkcs11["configured"].as_bool().unwrap_or(false) {
+        println!("PKCS#11        : не задан (ESIGN_TOKEN_MODULE) — проверка пропущена");
+    } else if pkcs11["reachable"].as_bool().unwrap_or(false) {
+        println!(
+            "PKCS#11        : ✓ {} — слотов с токеном: {}, сертификатов: {}",
+            pkcs11["module"].as_str().unwrap_or(""),
+            pkcs11["slots_with_token"].as_u64().unwrap_or(0),
+            pkcs11["certificates"].as_u64().unwrap_or(0)
+        );
+    } else {
+        println!(
+            "PKCS#11        : ✗ {} недоступен{}",
+            pkcs11["module"].as_str().unwrap_or(""),
+            pkcs11["error"].as_str().map(|e| format!(": {e}")).unwrap_or_else(|| "".to_string())
         );
     }
 
@@ -441,6 +563,59 @@ fn read_password_no_echo() -> std::io::Result<String> {
     Ok(line.trim_end_matches(['\r', '\n']).to_string())
 }
 
+/// PIN токена: env ESIGN_TOKEN_PIN → stdin (не tty) → интерактивный ввод без эха.
+/// Пустой PIN — ошибка (ключи на токенах всегда защищены PIN).
+fn token_pin(purpose: &str) -> Result<Option<String>, u8> {
+    if let Ok(env) = std::env::var(esign_core::pkcs11::PIN_ENV) {
+        if env.is_empty() {
+            eprintln!("ОШИБКА: {} пуст.", esign_core::pkcs11::PIN_ENV);
+            return Err(3);
+        }
+        return Ok(Some(env));
+    }
+    use std::io::IsTerminal;
+    if !std::io::stdin().is_terminal() {
+        let mut line = String::new();
+        std::io::stdin().read_line(&mut line).map_err(|_| 3u8)?;
+        if line.trim().is_empty() {
+            eprintln!("ОШИБКА: передайте PIN через {} или stdin одной строкой.", esign_core::pkcs11::PIN_ENV);
+            return Err(3);
+        }
+        let pw = line.trim_end_matches(['\r', '\n']).to_string();
+        return Ok(Some(pw));
+    }
+    print!("PIN токена ({purpose}): ");
+    use std::io::Write;
+    let _ = std::io::stdout().flush();
+    let pw = read_password_no_echo().map_err(|_| 3u8)?;
+    if pw.is_empty() {
+        eprintln!("ОШИБКА: PIN не может быть пустым.");
+        return Err(3);
+    }
+    Ok(Some(pw))
+}
+
+/// Открыть сессию токена по аргументам командной строки.
+/// Ok(None) — токен не запрошен (обычный путь через cert.pfx).
+fn token_session(args: &TokenArgs, purpose: &str) -> Result<Option<esign_core::pkcs11::TokenSession>, u8> {
+    let spec = match args.spec().map_err(|e| {
+        eprintln!("ОШИБКА: {e}");
+        1u8
+    })? {
+        Some(s) => s,
+        None => return Ok(None),
+    };
+    let pin_string = token_pin(purpose)?.ok_or(3u8)?;
+    let mut pin = esign_core::SecretHolder::new();
+    pin.set(&pin_string);
+    drop(pin_string); // копия живёт в SecretHolder (mlock + zeroize)
+    let session = esign_core::pkcs11::TokenSession::open(&spec, &pin).map_err(|e| {
+        eprintln!("ОШИБКА токена: {e}");
+        1u8
+    })?;
+    Ok(Some(session))
+}
+
 fn cmd_generate(cfg: &Config) -> Result<u8, u8> {
     println!("Пароль задаётся один раз при создании ключа и НЕ сохраняется в файлах.");
     let pw = key_password("создание ключа")?;
@@ -470,14 +645,21 @@ fn cmd_generate(cfg: &Config) -> Result<u8, u8> {
     Ok(0)
 }
 
-fn cmd_sign(cfg: &Config, input: &Path, output: &str, invisible: bool, allow_active: bool) -> Result<u8, u8> {
+fn cmd_sign(cfg: &Config, input: &Path, output: &str, invisible: bool, allow_active: bool, token: &TokenArgs) -> Result<u8, u8> {
     let dst = if output.is_empty() {
         input.with_file_name(format!("{}_signed.pdf", input.file_stem().unwrap_or_default().to_string_lossy()))
     } else {
         PathBuf::from(output)
     };
-    let pw = key_password("подписание")?;
-    match esign_pdf::sign_one(input, &dst, cfg, pw.as_deref(), invisible, allow_active) {
+    let token_session = token_session(token, "подписание")?;
+    let result = match &token_session {
+        Some(session) => esign_pdf::sign_one_external(input, &dst, cfg, session, invisible, allow_active),
+        None => {
+            let pw = key_password("подписание")?;
+            esign_pdf::sign_one(input, &dst, cfg, pw.as_deref(), invisible, allow_active)
+        }
+    };
+    match result {
         Ok(r) => {
             println!("Подписано: {}", r.dst.display());
             println!("Уровень PAdES: {}", r.pades);
@@ -495,12 +677,17 @@ fn cmd_sign(cfg: &Config, input: &Path, output: &str, invisible: bool, allow_act
     }
 }
 
-fn cmd_batch(cfg: &Config, folder: &Path, invisible: bool, allow_active: bool) -> Result<u8, u8> {
+fn cmd_batch(cfg: &Config, folder: &Path, invisible: bool, allow_active: bool, token: &TokenArgs) -> Result<u8, u8> {
     if !folder.is_dir() {
         eprintln!("Не папка: {}", folder.display());
         return Err(1);
     }
-    let pw = key_password("пакетное подписание")?;
+    let token_session = token_session(token, "пакетное подписание")?;
+    let pw = if token_session.is_none() {
+        key_password("пакетное подписание")?
+    } else {
+        None
+    };
     let out_dir = folder.join("signed");
     std::fs::create_dir_all(&out_dir).map_err(|_| 1u8)?;
 
@@ -524,7 +711,11 @@ fn cmd_batch(cfg: &Config, folder: &Path, invisible: bool, allow_active: bool) -
 
     for src in &candidates {
         let dst = out_dir.join(format!("{}_signed.pdf", src.file_stem().unwrap_or_default().to_string_lossy()));
-        match esign_pdf::sign_one(src, &dst, cfg, pw.as_deref(), invisible, allow_active) {
+        let result = match &token_session {
+            Some(session) => esign_pdf::sign_one_external(src, &dst, cfg, session, invisible, allow_active),
+            None => esign_pdf::sign_one(src, &dst, cfg, pw.as_deref(), invisible, allow_active),
+        };
+        match result {
             Ok(_) => {
                 println!("✓ подписан: {}", src.file_name().unwrap_or_default().to_string_lossy());
                 done += 1;
@@ -553,12 +744,17 @@ fn cmd_batch(cfg: &Config, folder: &Path, invisible: bool, allow_active: bool) -
 
 /// Пакетная отсоединённая подпись произвольных файлов (не только PDF):
 /// каждый обычный файл в папке → <папка>/signed/<имя>.sig.
-fn cmd_batch_files(cfg: &Config, folder: &Path) -> Result<u8, u8> {
+fn cmd_batch_files(cfg: &Config, folder: &Path, token: &TokenArgs) -> Result<u8, u8> {
     if !folder.is_dir() {
         eprintln!("Не папка: {}", folder.display());
         return Err(1);
     }
-    let pw = key_password("пакетное подписание")?;
+    let token_session = token_session(token, "пакетное подписание")?;
+    let pw = if token_session.is_none() {
+        key_password("пакетное подписание")?
+    } else {
+        None
+    };
     let out_dir = folder.join("signed");
     std::fs::create_dir_all(&out_dir).map_err(|_| 1u8)?;
 
@@ -580,7 +776,11 @@ fn cmd_batch_files(cfg: &Config, folder: &Path) -> Result<u8, u8> {
     );
 
     for src in &candidates {
-        match esign_core::cms::sign_detached(cfg, src, pw.as_deref()) {
+        let result = match &token_session {
+            Some(session) => esign_core::cms::sign_detached_external(cfg, src, session),
+            None => esign_core::cms::sign_detached(cfg, src, pw.as_deref()),
+        };
+        match result {
             Ok(hash) => {
                 // sign_detached пишет <файл>.sig рядом с исходным; переносим в signed/.
                 let produced = src.with_file_name(format!(
@@ -627,9 +827,16 @@ fn cmd_batch_files(cfg: &Config, folder: &Path) -> Result<u8, u8> {
     if failed == 0 { Ok(0) } else { Err(2) }
 }
 
-fn cmd_sign_file(cfg: &Config, input: &Path) -> Result<u8, u8> {
-    let pw = key_password("подписание")?;
-    match esign_core::cms::sign_detached(cfg, input, pw.as_deref()) {
+fn cmd_sign_file(cfg: &Config, input: &Path, token: &TokenArgs) -> Result<u8, u8> {
+    let token_session = token_session(token, "подписание")?;
+    let result = match &token_session {
+        Some(session) => esign_core::cms::sign_detached_external(cfg, input, session),
+        None => {
+            let pw = key_password("подписание")?;
+            esign_core::cms::sign_detached(cfg, input, pw.as_deref())
+        }
+    };
+    match result {
         Ok(hash) => {
             println!("Подпись сохранена: {}.sig", input.display());
             println!("Уникальный номер подписи (SHA-256):\n  {}", esign_core::config::fp_grouped(&hash));
@@ -801,4 +1008,78 @@ fn cmd_cert_info(cfg: &Config) -> Result<u8, u8> {
             Err(1)
         }
     }
+}
+/// `esign token-info` — слоты, токен(ы), сертификаты; с --login — метки закрытых ключей.
+fn cmd_token_info(module: &Path, slot: Option<u64>, login: bool, json: bool) -> Result<u8, u8> {
+    if !module.exists() {
+        eprintln!("ОШИБКА: модуль PKCS#11 не найден: {}", module.display());
+        return Err(1);
+    }
+    let spec = esign_core::pkcs11::TokenSpec {
+        module: module.to_path_buf(),
+        slot,
+        key_label: String::new(),
+        cert_path: None,
+    };
+    let pin = if login {
+        let pin_string = token_pin("просмотр токена")?.ok_or(3u8)?;
+        let mut h = esign_core::SecretHolder::new();
+        h.set(&pin_string);
+        drop(pin_string);
+        Some(h)
+    } else {
+        None
+    };
+    let inv = esign_core::pkcs11::inventory(&spec, pin.as_ref()).map_err(|e| {
+        eprintln!("ОШИБКА: {e}");
+        1u8
+    })?;
+    if json {
+        let s = serde_json::to_string_pretty(&inv).map_err(|e| {
+            eprintln!("ОШИБКА JSON: {e}");
+            1u8
+        })?;
+        println!("{s}");
+        return Ok(0);
+    }
+    println!("PKCS#11: {}\n", inv.module.display());
+    if inv.slots.is_empty() {
+        println!("Слоты со вставленным токеном не найдены.");
+        return Ok(0);
+    }
+    for s in &inv.slots {
+        println!("Слот {}: {} {} (серийник {})", s.slot_id, s.label.trim(), s.model.trim(), s.serial.trim());
+        if !s.initialized {
+            println!("  токен не инициализирован");
+            continue;
+        }
+        if s.certs.is_empty() {
+            println!("  сертификаты: нет");
+        } else {
+            println!("  сертификаты:");
+            for c in &s.certs {
+                println!("   - {} | метка ‘{}’", c.subject, c.label);
+                println!("     издатель: {}", c.issuer);
+                println!("     действует до: {}", c.not_after);
+                println!(
+                    "     отпечаток SHA-256: {}",
+                    esign_core::config::fp_grouped(&c.fingerprint_sha256)
+                );
+            }
+        }
+        if login {
+            if s.private_key_labels.is_empty() {
+                println!("  закрытые ключи: не найдены");
+            } else {
+                println!("  закрытые ключи:");
+                for l in &s.private_key_labels {
+                    println!("   - {l}");
+                }
+            }
+        } else {
+            println!("  (с --login покажу метки закрытых ключей)");
+        }
+        println!();
+    }
+    Ok(0)
 }

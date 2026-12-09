@@ -46,6 +46,29 @@ fn count_existing_signatures(bytes: &[u8]) -> usize {
         .unwrap_or(0)
 }
 
+/// Обёрнутый токен: реализует `pdf_signer::ExternalSigner` поверх сессии PKCS#11.
+struct TokenExternal<'a> {
+    session: &'a esign_core::pkcs11::TokenSession,
+}
+
+impl pdf_signer::ExternalSigner for TokenExternal<'_> {
+    fn certificate_ders(&self) -> &[Vec<u8>] {
+        self.session.certificate_ders()
+    }
+
+    fn sign_attrs(&self, attrs_der: &[u8]) -> std::result::Result<Vec<u8>, String> {
+        self.session.sign_attrs(attrs_der)
+    }
+}
+
+/// Ключ подписания: классический PKCS#12 либо токен по PKCS#11.
+enum SigningKey<'a> {
+    /// Пароль для cert.pfx (из `SecretHolder`); `None` — ключ без пароля.
+    Pfx(Option<&'a str>),
+    /// Открытая сессия токена (PIN уже принят токеном).
+    Token(&'a esign_core::pkcs11::TokenSession),
+}
+
 /// Подписать `src` → `dst`. `password` — пароль ключа (из `SecretHolder`).
 /// `invisible` — без штампа. `allow_active` — разрешить активное содержимое.
 pub fn sign_one(
@@ -56,6 +79,30 @@ pub fn sign_one(
     invisible: bool,
     allow_active: bool,
 ) -> Result<SignResult> {
+    sign_one_impl(src, dst, cfg, invisible, allow_active, SigningKey::Pfx(password))
+}
+
+/// Подписать `src` → `dst` ключом на токене (PKCS#11); закрытый ключ не покидает устройство.
+/// `invisible` — без штампа. `allow_active` — разрешить активное содержимое.
+pub fn sign_one_external(
+    src: &Path,
+    dst: &Path,
+    cfg: &Config,
+    token: &esign_core::pkcs11::TokenSession,
+    invisible: bool,
+    allow_active: bool,
+) -> Result<SignResult> {
+    sign_one_impl(src, dst, cfg, invisible, allow_active, SigningKey::Token(token))
+}
+
+fn sign_one_impl(
+    src: &Path,
+    dst: &Path,
+    cfg: &Config,
+    invisible: bool,
+    allow_active: bool,
+    key: SigningKey<'_>,
+) -> Result<SignResult> {
     if !allow_active && !cfg.allow_active_content {
         let flags = crate::scan::scan_pdf_active(src)?;
         if !flags.is_empty() {
@@ -64,14 +111,16 @@ pub fn sign_one(
     }
 
     let invisible = invisible || cfg.invisible_signature;
-    let pfx = cfg.pfx_path();
-    if !pfx.exists() {
-        return Err(PdfError::Sign(format!(
-            "нет ключа: {} — сначала создайте сертификат",
-            pfx.display()
-        )));
+    // Проверяем ключ заранее (только для PKCS#12), чтобы упасть до отрисовки штампа.
+    if let SigningKey::Pfx(_) = key {
+        let pfx = cfg.pfx_path();
+        if !pfx.exists() {
+            return Err(PdfError::Sign(format!(
+                "нет ключа: {} — сначала создайте сертификат",
+                pfx.display()
+            )));
+        }
     }
-    let pw = password.unwrap_or("");
 
     // Уровень PAdES по настройкам (как в Python: LTV только с TSA).
     let tsa_url = cfg.tsa_url.trim().to_string();
@@ -120,11 +169,28 @@ pub fn sign_one(
         docmdp,
     };
 
-    pdf_signer::sign_pdf_file(src, dst, &pfx, pw, &opts)
-        .map_err(|e| PdfError::Sign(format!("подпись PDF: {e}")))?;
+    match &key {
+        SigningKey::Pfx(password) => {
+            let pfx = cfg.pfx_path();
+            let pw = password.unwrap_or("");
+            pdf_signer::sign_pdf_file(src, dst, &pfx, pw, &opts)
+                .map_err(|e| PdfError::Sign(format!("подпись PDF: {e}")))?;
+        }
+        SigningKey::Token(session) => {
+            let adapter = TokenExternal { session };
+            pdf_signer::sign_pdf_file_external(src, dst, &adapter, &opts)
+                .map_err(|e| PdfError::Sign(format!("подпись PDF (токен): {e}")))?;
+        }
+    }
 
     // Журнал: хэш подписанного файла как идентификатор подписи.
     let sig_hash = config::sha256_file(dst).unwrap_or_default();
+    let key_detail = match &key {
+        SigningKey::Pfx(_) => String::new(),
+        SigningKey::Token(session) => {
+            format!(" token={} slot={}", session.token_label(), session.slot_id())
+        }
+    };
     if let Ok(audit) = esign_core::audit::Audit::open() {
         let _ = audit.log(
             "sign_pdf",
@@ -132,7 +198,7 @@ pub fn sign_one(
             &dst.to_string_lossy(),
             &sig_hash,
             "ok",
-            &format!("invisible={invisible} tsa={} pades={pades_name} docmdp={}", !tsa_url.is_empty(), docmdp.map(|_| "P1").unwrap_or("нет")),
+            &format!("invisible={invisible} tsa={} pades={pades_name} docmdp={}{key_detail}", !tsa_url.is_empty(), docmdp.map(|_| "P1").unwrap_or("нет")),
             Some(cfg),
         );
     }

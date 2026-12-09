@@ -14,11 +14,11 @@ default-members = [
     "crates/esign-pdf",
     "crates/esign-cli",
 ]
-exclude = ["crates/esign-gui"]
+exclude = ["crates/esign-gui", "third_party/pdf_signer"]
 
 [workspace.package]
 edition = "2021"
-version = "0.2.0"
+version = "0.3.0"
 license = "MIT OR Apache-2.0"
 
 [workspace.dependencies]

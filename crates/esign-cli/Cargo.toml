@@ -14,6 +14,7 @@ esign-core = { path = "../esign-core" }
 esign-pdf = { path = "../esign-pdf" }
 clap = { version = "4", features = ["derive"] }
 chrono.workspace = true
+serde_json.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

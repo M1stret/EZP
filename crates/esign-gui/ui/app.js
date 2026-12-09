@@ -138,6 +138,104 @@ async function updateSecretState() {
 }
 
 // ---------------------------------------------------------------------------
+// Недавние файлы
+// ---------------------------------------------------------------------------
+const RECENT_ACTION_LABEL = { sign: 'Подпись', 'sign-file': 'Файл', verify: 'Проверка', batch: 'Папка' };
+const RECENT_ACTION_ICON = { sign: 'pen', 'sign-file': 'file', verify: 'shield', batch: 'folder' };
+
+async function addHistory(action, path) {
+  try { await invoke('history_add', { action, path }); await refreshHistory(); } catch (e) { console.error(e); }
+}
+async function refreshHistory() {
+  const block = $('recentBlock'), list = $('recentList');
+  if (!block || !list) return;
+  let items = [];
+  try { items = await invoke('history_list', { limit: 8 }); } catch (e) { console.error(e); return; }
+  if (!items.length) { block.classList.add('hidden'); return; }
+  block.classList.remove('hidden');
+  list.innerHTML = '';
+  for (const it of items) {
+    const b = document.createElement('button');
+    b.className = 'recent-item';
+    b.title = it.path;
+    b.innerHTML = `${icon(RECENT_ACTION_ICON[it.action] || 'file')}<span class="recent-name">${escapeHtml(baseName(it.path))}</span><span class="recent-action">${escapeHtml(RECENT_ACTION_LABEL[it.action] || it.action)}</span>`;
+    b.onclick = () => openRecent(it);
+    list.appendChild(b);
+  }
+}
+async function openRecent(it) {
+  try {
+    if (it.action === 'sign') { showPage('sign'); setSignMode('pdf'); await setSignPath(it.path); }
+    else if (it.action === 'sign-file') { showPage('sign'); setSignMode('file'); await setFilePath(it.path); }
+    else if (it.action === 'verify') { showPage('verify'); setVerifyMode('pdf'); await setVerifyPath(it.path); }
+    else if (it.action === 'batch') { showPage('batch'); await setBatchFolder(it.path); }
+  } catch (e) { toast(String(e.message || e), 'err'); }
+}
+
+// ---------------------------------------------------------------------------
+// Профили настроек
+// ---------------------------------------------------------------------------
+async function refreshProfiles(selected) {
+  const sel = $('profileSelect'); if (!sel) return;
+  let names = [];
+  try { names = await invoke('profiles_list'); } catch (e) { console.error(e); }
+  sel.innerHTML = '<option value="">— без профиля —</option>';
+  for (const n of names) {
+    const o = document.createElement('option'); o.value = n; o.textContent = n; sel.appendChild(o);
+  }
+  if (selected && names.includes(selected)) sel.value = selected;
+}
+function setupProfiles() {
+  const sel = $('profileSelect'); if (!sel) return;
+  $('btnProfileSave').onclick = async () => {
+    const name = $('profileName').value.trim();
+    if (!name) { toast('Введите имя профиля', 'warn'); return; }
+    try {
+      const names = await invoke('profile_save', { name, cfg: readSettings() });
+      $('profileName').value = '';
+      await refreshProfiles(name);
+      toast('Профиль «' + name + '» сохранён (' + names.length + ')');
+    } catch (e) { toast(String(e.message || e), 'err'); }
+  };
+  $('btnProfileDelete').onclick = async () => {
+    const name = sel.value;
+    if (!name) { toast('Выберите профиль для удаления', 'warn'); return; }
+    if (!(await confirmDialog('Удалить профиль', `Удалить профиль «${name}»?`, 'Удалить'))) return;
+    try { await invoke('profile_delete', { name }); await refreshProfiles(); toast('Профиль удалён'); }
+    catch (e) { toast(String(e.message || e), 'err'); }
+  };
+  sel.onchange = async () => {
+    const name = sel.value;
+    if (!name) return;
+    if (!(await confirmDialog('Применить профиль', `Заполнить форму значениями профиля «${name}»?\nНесохранённые изменения формы будут потеряны.`, 'Применить'))) { await refreshProfiles(); return; }
+    try {
+      const cfg = await invoke('profile_apply', { name });
+      fillSettings(cfg);
+      toast('Профиль «' + name + '» применён — проверьте и нажмите «Сохранить»');
+    } catch (e) { toast(String(e.message || e), 'err'); }
+  };
+  refreshProfiles();
+}
+
+// ---------------------------------------------------------------------------
+// Проверка обновлений
+// ---------------------------------------------------------------------------
+async function checkUpdates() {
+  try {
+    const info = await invoke('update_check');
+    if (!info || !info.update_available) return;
+    if (sessionStorage.getItem('ezp_update_dismissed') === info.latest) return;
+    $('updateText').textContent = `Доступна новая версия EZP ${info.latest} (у вас ${info.current})`;
+    $('updateOpenBtn').onclick = () => invoke('open_url', { url: info.url });
+    $('updateDismissBtn').onclick = () => {
+      sessionStorage.setItem('ezp_update_dismissed', info.latest);
+      $('updateBanner').classList.add('hidden');
+    };
+    $('updateBanner').classList.remove('hidden');
+  } catch (e) { console.error('update check failed', e); }
+}
+
+// ---------------------------------------------------------------------------
 // Навигация
 // ---------------------------------------------------------------------------
 const PAGE_TITLES = { sign: 'Подписание документов', batch: 'Пакетная подпись', verify: 'Проверка подписей', cert: 'Сертификат и ключ', journal: 'Журнал действий', settings: 'Настройки' };
@@ -200,6 +298,18 @@ async function setSignPath(p) {
   state.signPath = p;
   setFileCard('signFileCard', 'signFileName', 'signFileMeta', p, await describe(p));
   $('btnSign').disabled = false; $('btnSignAndOpen').disabled = false;
+  const note = $('signExistingSigs');
+  if (note) {
+    try {
+      const n = await invoke('pdf_signature_count', { path: p });
+      if (n > 0) {
+        note.textContent = `В PDF уже есть подписей: ${n} — будет добавлена ${n + 1}-я. DocMDP применяется только к первой (сертифицирующей) подписи.`;
+        note.classList.remove('hidden');
+      } else {
+        note.classList.add('hidden');
+      }
+    } catch { note.classList.add('hidden'); }
+  }
 }
 async function setFilePath(p) {
   if (/\.sig$/i.test(p)) { toast('Это файл подписи. Выберите сам документ.', 'warn'); return; }
@@ -237,6 +347,7 @@ async function doSign(openAfter) {
     const res = await invoke('sign_pdf', { path: state.signPath, outPath, invisible: $('optInvisible').checked, allowActive: $('optAllowActive').checked });
     state.lastSign = res;
     showSignResult(res);
+    addHistory('sign', state.signPath);
     toast('Подписано: ' + baseName(res.dst));
     if (openAfter) invoke('open_folder', { path: res.dst });
   } catch (e) {
@@ -270,6 +381,7 @@ async function doSignFile() {
   try {
     const res = await invoke('sign_file', { path: state.filePath });
     state.lastSignFile = res;
+    addHistory('sign-file', state.filePath);
     $('signEmpty').classList.add('hidden'); $('signResult').classList.add('hidden');
     $('signFileResult').classList.remove('hidden');
     $('resSigPath').textContent = res.sig_path;
@@ -328,6 +440,7 @@ async function doBatch() {
   busy('Пакетное подписание…');
   try {
     const rep = await invoke('sign_batch', { folder: state.batchFolder, invisible: $('batchInvisible').checked, allowActive: $('batchAllowActive').checked });
+    addHistory('batch', state.batchFolder);
     renderBatch(rep);
   } catch (e) {
     if (!(await handleNeedsPassword(e))) toast(String(e.message || e), 'err', 7000);
@@ -386,6 +499,7 @@ async function doVerifyPdf() {
   try {
     const res = await invoke('verify_pdf', { path: state.verifyPath });
     renderVerifyPdf(res);
+    addHistory('verify', state.verifyPath);
   } catch (e) {
     renderVerifyFail(String(e.message || e));
   } finally { busyOff(); }
@@ -567,8 +681,8 @@ function buildStampPageOptions() {
     sel.appendChild(o);
   }
 }
-function fillSettings() {
-  const c = state.cfg; if (!c) return;
+function fillSettings(override) {
+  const c = override || state.cfg; if (!c) return;
   const f = $('settingsForm');
   f.querySelectorAll('[name]').forEach((el) => {
     const n = el.name;
@@ -577,7 +691,28 @@ function fillSettings() {
     if (n === 'stamp_page') { setSelectNumber(el, c.stamp_page); return; }
     if (el.type === 'checkbox') el.checked = !!c[n]; else el.value = c[n] ?? '';
   });
+  syncPadesLevelFromConfig(c);
   drawStampPreview();
+}
+function padesLevelOf(c) {
+  if (c && c.pades_lta) return 'lta';
+  if (c && String(c.tsa_url || '').trim()) return 'timestamp';
+  return 'simple';
+}
+function syncPadesLevelFromConfig(c) {
+  const lvl = $('padesLevelSelect'); if (!lvl) return;
+  lvl.value = padesLevelOf(c);
+  updatePadesHint();
+}
+function updatePadesHint() {
+  const lvl = $('padesLevelSelect'); const hint = $('padesLevelHint'); if (!lvl || !hint) return;
+  const tsa = String(($('settingsForm').tsa_url || {}).value || '').trim();
+  const v = lvl.value;
+  if (v === 'timestamp' && !tsa) hint.textContent = '⚠ TSA-адрес пуст — подпись будет простой (B-B). Укажите TSA выше.';
+  else if (v === 'lta' && !tsa) hint.textContent = '⚠ LTA требует TSA — без него будет B-B/B-T. Укажите TSA выше.';
+  else if (v === 'lta') hint.textContent = 'B-LTA: метка времени на весь документ поверх LTV/DSS.';
+  else if (v === 'timestamp') hint.textContent = 'B-T: метка времени TSA вкладывается в подпись.';
+  else hint.textContent = 'Простая подпись (B-B, или B-T при заполненном TSA).';
 }
 function readSettings() {
   const c = { ...state.cfg, stamp_box: [...state.cfg.stamp_box] };
@@ -617,6 +752,25 @@ function setupSettings() {
     if (!p) return;
     try { await invoke('export_cert', { dest: p }); toast('Сертификат сохранён: ' + baseName(p)); } catch (e) { toast(String(e.message || e), 'err'); }
   };
+  const padesSel = $('padesLevelSelect');
+  if (padesSel) {
+    padesSel.onchange = () => {
+      const f = $('settingsForm');
+      const v = padesSel.value;
+      if (v === 'lta') { f.embed_validation_info.checked = true; f.pades_lta.checked = true; }
+      else { f.embed_validation_info.checked = false; f.pades_lta.checked = false; }
+      updatePadesHint();
+    };
+    const syncFromFlags = () => {
+      const f = $('settingsForm');
+      padesSel.value = f.pades_lta.checked ? 'lta' : (String(f.tsa_url.value || '').trim() ? 'timestamp' : 'simple');
+      updatePadesHint();
+    };
+    const f = $('settingsForm');
+    f.embed_validation_info.addEventListener('change', syncFromFlags);
+    f.pades_lta.addEventListener('change', syncFromFlags);
+    f.tsa_url.addEventListener('input', updatePadesHint);
+  }
   $('settingsForm').querySelectorAll('[name]').forEach((el) => (el.oninput = drawStampPreview));
   $('settingsForm').stamp_color_pick.oninput = () => { $('settingsForm').stamp_color.value = $('settingsForm').stamp_color_pick.value; drawStampPreview(); };
   $('settingsForm').stamp_color.oninput = () => { const v = $('settingsForm').stamp_color.value; if (/^#[0-9a-f]{6}$/i.test(v)) $('settingsForm').stamp_color_pick.value = v; drawStampPreview(); };
@@ -855,8 +1009,8 @@ async function refreshTestKeyCta() {
   if (state.info && state.info.os && state.info.os !== 'windows') $('btnTrustInstall').textContent = 'Показать инструкцию по установке';
   buildStampPageOptions();
   state.cfg = await invoke('load_config');
-  setupSign(); setupBatch(); setupVerify(); setupCert(); setupJournal(); setupSettings(); setupPlaceModal(); setupTestKeyCta();
+  setupSign(); setupBatch(); setupVerify(); setupCert(); setupJournal(); setupSettings(); setupPlaceModal(); setupTestKeyCta(); setupProfiles();
   await setupDnD();
-  fillSettings(); updateSecretState(); refreshCert(); refreshJournal();
+  fillSettings(); updateSecretState(); refreshCert(); refreshJournal(); refreshHistory(); checkUpdates();
   setInterval(updateSecretState, 1000);
 })();

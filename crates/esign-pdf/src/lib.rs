@@ -9,13 +9,15 @@
 //! Совместимость: PDF, подписанные Python-версией (pyHanko), проверяются
 //! этим модулем, и наоборот (проверяется тестом `tests/interop`).
 
+pub mod report;
 pub mod scan;
 pub mod sign;
 pub mod stamp;
 pub mod verify;
 
+pub use report::write_text_pdf;
 pub use scan::scan_pdf_active;
-pub use sign::{page_info, sign_one, SignResult};
+pub use sign::{count_signatures, page_info, sign_one, SignResult};
 pub use verify::{check_pdf, PdfCheckResult, SignatureInfo};
 
 use thiserror::Error;

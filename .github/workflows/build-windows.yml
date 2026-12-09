@@ -24,6 +24,9 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+        # (полная история нужна, чтобы извлечь Python-версию из git archive)
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -32,6 +35,26 @@ jobs:
 
       - name: Build CLI (esign-core, esign-pdf, esign-cli)
         run: cargo build --release
+
+      - name: Rust tests
+        shell: bash
+        run: cargo test --locked
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Python dependencies (pyHanko)
+        shell: bash
+        run: python -m pip install --quiet pyhanko cryptography
+
+      - name: Extract Python version from git history (for interop)
+        shell: bash
+        run: mkdir -p "$RUNNER_TEMP/pyapp" && git archive 69f7196 esign | tar -x -C "$RUNNER_TEMP/pyapp"
+
+      - name: Interop Rust ↔ Python
+        shell: bash
+        run: bash tests/interop/run_interop.sh "$GITHUB_WORKSPACE/target/release/esign.exe" "$RUNNER_TEMP/pyapp/esign"
 
       - name: Install tauri-cli
         run: cargo install tauri-cli --version "^2" --locked
@@ -62,17 +85,34 @@ jobs:
           path: out/ESign-windows-x64
           if-no-files-found: error
 
+      - name: Checksums (SHA-256) для релиза
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          Copy-Item out\esign-cli-windows-x64\esign.exe out\esign-cli-windows-x64.exe -Force -ErrorAction Stop
+          Copy-Item out\ESign-windows-x64\ESign.exe out\ESign-windows-x64.exe -Force -ErrorAction Stop
+          Copy-Item out\ESign-windows-x64\ESign_*-setup.exe out\ESign-setup-windows-x64.exe -Force -ErrorAction Stop
+          $files = @('out\esign-cli-windows-x64.exe', 'out\ESign-windows-x64.exe', 'out\ESign-setup-windows-x64.exe')
+          $lines = foreach ($f in $files) {
+            '{0}  {1}' -f (Get-FileHash $f -Algorithm SHA256).Hash.ToLower(), (Split-Path $f -Leaf)
+          }
+          $lines | Set-Content -Encoding ascii out\checksums.txt
+          Get-Content out\checksums.txt
+
+      - name: Upload checksums artifact
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@v4
+        with:
+          name: checksums
+          path: out/checksums.txt
+          if-no-files-found: error
+
       - name: Release (только для тегов v*)
         if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # Явные копии: PowerShell сравнивает строки без учёта регистра,
-          # поэтому сравнение имени файла ('esign.exe' и 'ESign.exe') здесь не годится.
-          Copy-Item out\esign-cli-windows-x64\esign.exe out\esign-cli-windows-x64.exe -Force -ErrorAction Stop
-          Copy-Item out\ESign-windows-x64\ESign.exe out\ESign-windows-x64.exe -Force -ErrorAction Stop
-          Copy-Item out\ESign-windows-x64\ESign_*-setup.exe out\ESign-setup-windows-x64.exe -Force -ErrorAction Stop
           $tag = "${{ github.ref_name }}"
           if (-not (gh release view $tag 2>$null)) { gh release create $tag --generate-notes --title "EZP $tag" }
-          gh release upload $tag out\esign-cli-windows-x64.exe out\ESign-windows-x64.exe out\ESign-setup-windows-x64.exe --clobber
+          gh release upload $tag out\esign-cli-windows-x64.exe out\ESign-windows-x64.exe out\ESign-setup-windows-x64.exe out\checksums.txt --clobber

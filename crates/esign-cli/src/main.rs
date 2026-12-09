@@ -4,11 +4,14 @@
 //! esign generate                          # создать ключ и сертификат
 //! esign sign <pdf> [out.pdf] [--invisible] [--allow-active]
 //! esign batch <папка> [--invisible] [--allow-active]
+//! esign batch-files <папка>               # произвольные файлы → signed/<имя>.sig
 //! esign sign-file <файл>                  # → <файл>.sig
 //! esign verify <pdf> [--report <отчёт.pdf>]
 //! esign verify-file <файл> <файл.sig>
 //! esign journal [--csv <файл>]            # журнал + проверка цепочки
 //! esign cert-info                         # сведения о сертификате
+//! esign doctor [--json]                   # диагностика (или JSON)
+//! esign update-check [--json]             # проверить обновления на GitHub
 //! ```
 //!
 //! Коды возврата как в Python: 0 ok, 2 проверка не пройдена,
@@ -52,6 +55,8 @@ enum Commands {
         #[arg(long)]
         allow_active: bool,
     },
+    /// Пакетная отсоединённая подпись произвольных файлов → <папка>/signed/<имя>.sig
+    BatchFiles { folder: PathBuf },
     /// Отсоединённая подпись любого файла → <файл>.sig
     SignFile { input: PathBuf },
     /// Проверить PDF (+ опционально PDF-отчёт)
@@ -70,7 +75,17 @@ enum Commands {
     /// Сведения о сертификате
     CertInfo,
     /// Диагностика: каталог данных, сертификат, доверие, шрифт, журнал, TSA
-    Doctor,
+    Doctor {
+        /// Вывести JSON вместо человекочитаемого текста
+        #[arg(long)]
+        json: bool,
+    },
+    /// Проверить наличие обновления на GitHub Releases
+    UpdateCheck {
+        /// Вывести JSON вместо человекочитаемого текста
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 fn main() -> ExitCode {
@@ -100,60 +115,191 @@ fn run(cmd: Commands) -> Result<u8, u8> {
         Commands::VerifyFile { input, sig } => cmd_verify_file(&cfg, &input, &sig),
         Commands::Journal { csv } => cmd_journal(csv.as_deref()),
         Commands::CertInfo => cmd_cert_info(&cfg),
-        Commands::Doctor => cmd_doctor(&cfg),
+        Commands::BatchFiles { folder } => cmd_batch_files(&cfg, &folder),
+        Commands::Doctor { json } => cmd_doctor(&cfg, json),
+        Commands::UpdateCheck { json } => cmd_update_check(json),
     }
 }
 
-fn cmd_doctor(cfg: &Config) -> Result<u8, u8> {
+/// Структурированный результат диагностики (для --json и для человека).
+fn doctor_report(cfg: &Config) -> serde_json::Value {
     let mut problems = 0u8;
-    println!("EZP doctor — диагностика\n");
-    println!("Каталог данных : {}", Config::data_dir().display());
-    let cp = Config::config_path();
-    println!("config.json    : {}{}", cp.display(), if cp.exists() { "" } else { "  (нет — значения по умолчанию)" });
 
-    match esign_core::trust::own_cert_info(cfg) {
+    let cp = Config::config_path();
+    let config_exists = cp.exists();
+
+    let certificate = match esign_core::trust::own_cert_info(cfg) {
         Some(i) => {
-            println!("Сертификат     : {}, {}", i.common_name, i.organization);
+            let mut state = "ok";
             match i.days_left {
-                Some(d) if d < 0 => { println!("  ✗ СРОК ДЕЙСТВИЯ ИСТЁК ({d} дн.)"); problems += 1; }
-                Some(d) if d <= 30 => { println!("  ⚠ истекает через {d} дн. — запланируйте продление"); problems += 1; }
-                Some(d) => println!("  ✓ действует ещё {d} дн."),
-                None => println!("  ? срок действия неизвестен"),
+                Some(d) if d < 0 => { state = "expired"; problems += 1; }
+                Some(d) if d <= 30 => { state = "expiring"; problems += 1; }
+                _ => {}
+            }
+            serde_json::json!({
+                "present": true,
+                "state": state,
+                "common_name": i.common_name,
+                "organization": i.organization,
+                "days_left": i.days_left,
+                "not_before": i.not_before,
+                "not_after": i.not_after,
+                "fingerprint_sha256": i.fingerprint_grouped,
+            })
+        }
+        None => {
+            problems += 1;
+            serde_json::json!({ "present": false, "state": "missing" })
+        }
+    };
+
+    let pfx = match esign_core::certgen::load_pfx(&cfg.pfx_path(), None) {
+        Ok(_) => serde_json::json!({ "state": "readable_without_password" }),
+        Err(esign_core::CoreError::NotFound(_)) => serde_json::json!({ "state": "missing" }),
+        Err(esign_core::CoreError::BadPassword) => serde_json::json!({ "state": "password_protected" }),
+        Err(e) => {
+            problems += 1;
+            serde_json::json!({ "state": "error", "error": e.to_string() })
+        }
+    };
+
+    let trusted = esign_core::trust::trusted_certificates(cfg);
+    let revoked = esign_core::trust::load_revoked();
+
+    let audit = match esign_core::audit::Audit::open().and_then(|a| a.verify_chain()) {
+        Ok((true, n)) => serde_json::json!({ "ok": true, "records": n }),
+        Ok((false, n)) => {
+            problems += 1;
+            serde_json::json!({ "ok": false, "records": n })
+        }
+        Err(e) => serde_json::json!({ "ok": null, "error": e.to_string() }),
+    };
+
+    let font = match esign_pdf::stamp::find_font(cfg) {
+        Ok(_) => serde_json::json!({ "ok": true }),
+        Err(e) => {
+            problems += 1;
+            serde_json::json!({ "ok": false, "error": e })
+        }
+    };
+
+    let tsa_url = cfg.tsa_url.trim().to_string();
+    let tsa = if tsa_url.is_empty() {
+        serde_json::json!({ "configured": false })
+    } else {
+        match tcp_reachable(&tsa_url) {
+            Ok(true) => serde_json::json!({ "configured": true, "url": tsa_url, "reachable": true }),
+            Ok(false) => {
+                problems += 1;
+                serde_json::json!({ "configured": true, "url": tsa_url, "reachable": false })
+            }
+            Err(e) => {
+                problems += 1;
+                serde_json::json!({ "configured": true, "url": tsa_url, "reachable": false, "error": e })
             }
         }
-        None => { println!("Сертификат     : не создан → esign generate"); problems += 1; }
-    }
-    match esign_core::certgen::load_pfx(&cfg.pfx_path(), None) {
-        Ok(_) => println!("cert.pfx       : читается без пароля"),
-        Err(esign_core::CoreError::NotFound(_)) => println!("cert.pfx       : нет"),
-        Err(esign_core::CoreError::BadPassword) => println!("cert.pfx       : есть (защищён паролем — это нормально)"),
-        Err(e) => { println!("cert.pfx       : ✗ ошибка чтения: {e}"); problems += 1; }
+    };
+
+    serde_json::json!({
+        "tool": "esign-doctor",
+        "version": env!("CARGO_PKG_VERSION"),
+        "data_dir": Config::data_dir().display().to_string(),
+        "config_path": cp.display().to_string(),
+        "config_exists": config_exists,
+        "certificate": certificate,
+        "pfx": pfx,
+        "trusted_certificates": trusted.len(),
+        "revoked_fingerprints": revoked.len(),
+        "audit": audit,
+        "font": font,
+        "tsa": tsa,
+        "problems": problems,
+        "ok": problems == 0,
+    })
+}
+
+fn cmd_doctor(cfg: &Config, json: bool) -> Result<u8, u8> {
+    let report = doctor_report(cfg);
+    let problems = report["problems"].as_u64().unwrap_or(1) as u8;
+
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&report).map_err(|e| {
+                eprintln!("ОШИБКА: {e}");
+                1u8
+            })?
+        );
+        return if problems == 0 { Ok(0) } else { Err(1) };
     }
 
-    let roots = esign_core::trust::trusted_certificates(cfg);
-    println!("Доверенные     : {} сертификат(ов) (cert.pem + trust/*.pem)", roots.len());
-    println!("Отозванные     : {} отпечатк(ов) в revoked_fingerprints.txt", esign_core::trust::load_revoked().len());
+    println!("EZP doctor — диагностика\n");
+    println!("Каталог данных : {}", report["data_dir"].as_str().unwrap_or(""));
+    println!(
+        "config.json    : {}{}",
+        report["config_path"].as_str().unwrap_or(""),
+        if report["config_exists"].as_bool().unwrap_or(false) { "" } else { "  (нет — значения по умолчанию)" }
+    );
 
-    match esign_core::audit::Audit::open().and_then(|a| a.verify_chain()) {
-        Ok((true, n)) => println!("Журнал        : ✓ цепочка целостна, {n} записей"),
-        Ok((false, n)) => { println!("Журнал        : ✗ ЦЕПОЧКА НАРУШЕНА ({n} записей)"); problems += 1; }
-        Err(e) => println!("Журнал        : ? {e}"),
-    }
-
-    match esign_pdf::stamp::find_font(cfg) {
-        Ok(_) => println!("Шрифт штампа  : ✓ найден (кириллица)"),
-        Err(e) => { println!("Шрифт штампа  : ✗ {e}"); problems += 1; }
-    }
-
-    let tsa = cfg.tsa_url.trim();
-    if tsa.is_empty() {
-        println!("TSA            : не задан — подписи без метки времени (B-B)");
-    } else {
-        match tcp_reachable(tsa) {
-            Ok(true) => println!("TSA            : ✓ {tsa} доступен"),
-            Ok(false) => { println!("TSA            : ✗ {tsa} недоступен"); problems += 1; }
-            Err(e) => { println!("TSA            : ✗ {tsa}: {e}"); problems += 1; }
+    let cert = &report["certificate"];
+    if cert["present"].as_bool().unwrap_or(false) {
+        println!(
+            "Сертификат     : {}, {}",
+            cert["common_name"].as_str().unwrap_or("?"),
+            cert["organization"].as_str().unwrap_or("")
+        );
+        match cert["state"].as_str().unwrap_or("ok") {
+            "expired" => println!("  ✗ СРОК ДЕЙСТВИЯ ИСТЁК ({} дн.)", cert["days_left"].as_i64().unwrap_or(0)),
+            "expiring" => println!(
+                "  ⚠ истекает через {} дн. — запланируйте продление",
+                cert["days_left"].as_i64().unwrap_or(0)
+            ),
+            _ => println!("  ✓ действует ещё {} дн.", cert["days_left"].as_i64().unwrap_or(0)),
         }
+    } else {
+        println!("Сертификат     : не создан → esign generate");
+    }
+
+    match report["pfx"]["state"].as_str().unwrap_or("") {
+        "readable_without_password" => println!("cert.pfx       : читается без пароля"),
+        "missing" => println!("cert.pfx       : нет"),
+        "password_protected" => println!("cert.pfx       : есть (защищён паролем — это нормально)"),
+        _ => println!("cert.pfx       : ✗ ошибка чтения: {}", report["pfx"]["error"].as_str().unwrap_or("")),
+    }
+
+    println!(
+        "Доверенные     : {} сертификат(ов) (cert.pem + trust/*.pem)",
+        report["trusted_certificates"].as_u64().unwrap_or(0)
+    );
+    println!(
+        "Отозванные     : {} отпечатк(ов) в revoked_fingerprints.txt",
+        report["revoked_fingerprints"].as_u64().unwrap_or(0)
+    );
+
+    let audit = &report["audit"];
+    match audit["ok"].as_bool() {
+        Some(true) => println!("Журнал        : ✓ цепочка целостна, {} записей", audit["records"].as_u64().unwrap_or(0)),
+        Some(false) => println!("Журнал        : ✗ ЦЕПОЧКА НАРУШЕНА ({} записей)", audit["records"].as_u64().unwrap_or(0)),
+        None => println!("Журнал        : ? {}", audit["error"].as_str().unwrap_or("недоступен")),
+    }
+
+    if report["font"]["ok"].as_bool().unwrap_or(false) {
+        println!("Шрифт штампа  : ✓ найден (кириллица)");
+    } else {
+        println!("Шрифт штампа  : ✗ {}", report["font"]["error"].as_str().unwrap_or(""));
+    }
+
+    let tsa = &report["tsa"];
+    if !tsa["configured"].as_bool().unwrap_or(false) {
+        println!("TSA            : не задан — подписи без метки времени (B-B)");
+    } else if tsa["reachable"].as_bool().unwrap_or(false) {
+        println!("TSA            : ✓ {} доступен", tsa["url"].as_str().unwrap_or(""));
+    } else {
+        println!(
+            "TSA            : ✗ {} недоступен{}",
+            tsa["url"].as_str().unwrap_or(""),
+            tsa["error"].as_str().map(|e| format!(": {e}")).unwrap_or_else(|| "".to_string())
+        );
     }
 
     println!();
@@ -163,6 +309,42 @@ fn cmd_doctor(cfg: &Config) -> Result<u8, u8> {
     } else {
         println!("ИТОГ: замечаний — {problems}.");
         Err(1)
+    }
+}
+
+fn cmd_update_check(json: bool) -> Result<u8, u8> {
+    match esign_core::update::check_for_update() {
+        Ok(info) => {
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&info).unwrap_or_else(|_| "{}".to_string())
+                );
+            } else if info.update_available {
+                println!(
+                    "Доступна новая версия EZP: {} (у вас {}).\nСкачать: {}",
+                    info.latest, info.current, info.url
+                );
+            } else {
+                println!("У вас актуальная версия EZP ({}).", info.current);
+            }
+            Ok(0)
+        }
+        Err(e) => {
+            if json {
+                println!(
+                    "{}",
+                    serde_json::json!({
+                        "tool": "esign-update-check",
+                        "ok": false,
+                        "error": e.to_string(),
+                    })
+                );
+            } else {
+                eprintln!("Не удалось проверить обновления: {e}");
+            }
+            Err(1)
+        }
     }
 }
 
@@ -369,6 +551,82 @@ fn cmd_batch(cfg: &Config, folder: &Path, invisible: bool, allow_active: bool) -
     if failed == 0 { Ok(0) } else { Err(2) }
 }
 
+/// Пакетная отсоединённая подпись произвольных файлов (не только PDF):
+/// каждый обычный файл в папке → <папка>/signed/<имя>.sig.
+fn cmd_batch_files(cfg: &Config, folder: &Path) -> Result<u8, u8> {
+    if !folder.is_dir() {
+        eprintln!("Не папка: {}", folder.display());
+        return Err(1);
+    }
+    let pw = key_password("пакетное подписание")?;
+    let out_dir = folder.join("signed");
+    std::fs::create_dir_all(&out_dir).map_err(|_| 1u8)?;
+
+    let mut candidates: Vec<PathBuf> = std::fs::read_dir(folder)
+        .map_err(|_| 1u8)?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_file())
+        .filter(|p| p.extension().map(|e| e != "sig").unwrap_or(true))
+        .collect();
+    candidates.sort();
+
+    let mut done = 0;
+    let mut failed = 0;
+    let mut report = format!(
+        "ОТЧЁТ О ПАКЕТНОЙ ПОДПИСИ ФАЙЛОВ\nПапка   : {}\nНачато  : {} (UTC)\n\n",
+        folder.display(),
+        chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ")
+    );
+
+    for src in &candidates {
+        match esign_core::cms::sign_detached(cfg, src, pw.as_deref()) {
+            Ok(hash) => {
+                // sign_detached пишет <файл>.sig рядом с исходным; переносим в signed/.
+                let produced = src.with_file_name(format!(
+                    "{}.sig",
+                    src.file_name().unwrap_or_default().to_string_lossy()
+                ));
+                let dst = out_dir.join(format!(
+                    "{}.sig",
+                    src.file_name().unwrap_or_default().to_string_lossy()
+                ));
+                if std::fs::rename(&produced, &dst).is_err() {
+                    if std::fs::copy(&produced, &dst).is_ok() {
+                        let _ = std::fs::remove_file(&produced);
+                    }
+                }
+                println!(
+                    "✓ подписан: {} (SHA-256: {})",
+                    src.file_name().unwrap_or_default().to_string_lossy(),
+                    esign_core::config::fp_grouped(&hash)
+                );
+                done += 1;
+                report.push_str(&format!(
+                    "{} | OK | {}\n",
+                    src.file_name().unwrap_or_default().to_string_lossy(),
+                    esign_core::config::fp_grouped(&hash)
+                ));
+            }
+            Err(e) => {
+                println!("✗ ошибка: {} — {e}", src.file_name().unwrap_or_default().to_string_lossy());
+                failed += 1;
+                report.push_str(&format!(
+                    "{} | ОШИБКА | {e}\n",
+                    src.file_name().unwrap_or_default().to_string_lossy()
+                ));
+            }
+        }
+    }
+    report.push_str(&format!("\nИтого: подписано {done}, ошибок {failed}\n"));
+    let report_path = out_dir.join("_batch_report.txt");
+    let _ = std::fs::write(&report_path, &report);
+    println!("\nГотово: {done} подписано, {failed} ошибок");
+    println!("Результаты: {}", out_dir.display());
+    println!("Отчёт     : {}", report_path.display());
+    if failed == 0 { Ok(0) } else { Err(2) }
+}
+
 fn cmd_sign_file(cfg: &Config, input: &Path) -> Result<u8, u8> {
     let pw = key_password("подписание")?;
     match esign_core::cms::sign_detached(cfg, input, pw.as_deref()) {
@@ -403,7 +661,7 @@ fn cmd_verify(cfg: &Config, input: &Path, report: Option<&Path>) -> Result<u8, u
                 println!("  Отпечаток : {}", esign_core::config::fp_grouped(&s.fingerprint));
             }
             if let Some(rp) = report {
-                write_verify_report(input, &res, rp);
+                write_verify_report(input, &res, rp)?;
                 println!("Отчёт сохранён: {}", rp.display());
             }
             println!("\nИТОГ: {}", if res.ok { "OK — документ подлинный и не изменялся." } else { "ВНИМАНИЕ — проверка не пройдена." });
@@ -416,22 +674,73 @@ fn cmd_verify(cfg: &Config, input: &Path, report: Option<&Path>) -> Result<u8, u
     }
 }
 
-fn write_verify_report(pdf_path: &Path, res: &esign_pdf::PdfCheckResult, report_path: &Path) {
-    // Минимальный текстовый отчёт (PDF-отчёт с кириллицей — Фаза 2.5, через lopdf).
-    let mut text = format!(
-        "ОТЧЁТ О ПРОВЕРКЕ ПОДПИСИ\nФайл: {}\nПроверено: {} (UTC)\nИТОГ: {}\n\n",
-        pdf_path.display(),
-        chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ"),
-        if res.ok { "ПОДПИСЬ ВЕРНА" } else { "ПРОВЕРКА НЕ ПРОЙДЕНА" }
+fn write_verify_report(
+    pdf_path: &Path,
+    res: &esign_pdf::PdfCheckResult,
+    report_path: &Path,
+) -> Result<(), u8> {
+    let mut lines: Vec<String> = Vec::new();
+    lines.push(format!("Файл      : {}", pdf_path.display()));
+    lines.push(format!(
+        "Проверено : {} (UTC)",
+        chrono::Utc::now().format("%Y-%m-%d %H:%M:%S")
+    ));
+    lines.push(
+        "Проверка подписи выполнена EZP (esign verify). Отчёт сформирован автоматически.".to_string(),
     );
+    lines.push(esign_pdf::report::RULE.to_string());
+    lines.push(String::new());
     for s in &res.signatures {
-        text.push_str(&format!(
-            "Подпись #{}: {} | целостность={} | верна={} | доверие={} | отозван={}\nОтпечаток: {}\n\n",
-            s.n, s.signer, s.intact, s.valid, s.matched_by.as_deref().unwrap_or("нет"), s.revoked,
+        lines.push(format!("ПОДПИСЬ #{} — {}", s.n, s.signer));
+        lines.push(format!(
+            "  Целостность документа : {}",
+            if s.intact { "не нарушена" } else { "НАРУШЕНА!" }
+        ));
+        lines.push(format!(
+            "  Математическая верность: {}",
+            if s.valid { "да" } else { "НЕТ!" }
+        ));
+        lines.push(format!(
+            "  Отзыв сертификата       : {}",
+            if s.revoked { "ОТОЗВАН!" } else { "не отозван" }
+        ));
+        lines.push(format!(
+            "  Доверие                 : {}",
+            s.matched_by.as_deref().unwrap_or("не найдено в хранилище доверенных")
+        ));
+        lines.push(format!(
+            "  Отпечаток SHA-256       : {}",
             esign_core::config::fp_grouped(&s.fingerprint)
         ));
+        lines.push(esign_pdf::report::RULE.to_string());
     }
-    let _ = std::fs::write(report_path, text);
+    lines.push(String::new());
+    lines.push(format!(
+        "ИТОГ: {}",
+        if res.ok {
+            "ПОДПИСЬ ВЕРНА — документ подлинный и не изменялся"
+        } else {
+            "ПРОВЕРКА НЕ ПРОЙДЕНА — документ изменён или подпись не верна"
+        }
+    ));
+
+    let is_pdf = report_path
+        .extension()
+        .map(|e| e.eq_ignore_ascii_case("pdf"))
+        .unwrap_or(false);
+    if is_pdf {
+        esign_pdf::write_text_pdf(report_path, "EZP — отчёт о проверке подписи", &lines)
+            .map_err(|e| {
+                eprintln!("ОШИБКА формирования PDF-отчёта: {e}");
+                1u8
+            })
+    } else {
+        let text = lines.join("\n") + "\n";
+        std::fs::write(report_path, text).map_err(|e| {
+            eprintln!("ОШИБКА записи отчёта: {e}");
+            1u8
+        })
+    }
 }
 
 fn cmd_verify_file(cfg: &Config, input: &Path, sig: &Path) -> Result<u8, u8> {

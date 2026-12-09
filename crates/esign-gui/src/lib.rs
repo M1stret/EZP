@@ -11,7 +11,7 @@ use esign_core::audit::Audit;
 use esign_core::config::Config;
 use esign_core::secret::SecretHolder;
 use esign_pdf::{check_pdf, sign_one, PdfCheckResult, SignResult};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{Emitter, Manager, State};
 
 /// Пароль живёт в памяти 15 минут (как в Python-версии).
@@ -684,6 +684,182 @@ fn count_pdfs(folder: String) -> Result<CountResult, String> {
     Ok(CountResult { count })
 }
 
+// --------------------------------------------------------------------------
+// Профили настроек (profiles.json в каталоге данных)
+// --------------------------------------------------------------------------
+
+fn profiles_path() -> std::path::PathBuf {
+    Config::data_dir().join("profiles.json")
+}
+
+fn read_profiles() -> std::collections::BTreeMap<String, Config> {
+    std::fs::read(profiles_path())
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+
+fn write_profiles(map: &std::collections::BTreeMap<String, Config>) -> Result<(), String> {
+    let path = profiles_path();
+    let tmp = path.with_extension("json.tmp");
+    let bytes = serde_json::to_vec_pretty(map).map_err(err)?;
+    std::fs::write(&tmp, bytes).map_err(err)?;
+    std::fs::rename(&tmp, &path).map_err(err)?;
+    Ok(())
+}
+
+fn valid_profile_name(name: &str) -> Result<String, String> {
+    let n = name.trim();
+    if n.is_empty() {
+        return Err("имя профиля не может быть пустым".into());
+    }
+    if n.chars().count() > 64 {
+        return Err("имя профиля — не длиннее 64 символов".into());
+    }
+    if n.chars().any(|c| matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|')) {
+        return Err("в имени профиля недопустимые символы (/ \\ : * ? \" < > |)".into());
+    }
+    Ok(n.to_string())
+}
+
+/// Список профилей (отсортирован по имени).
+#[tauri::command]
+fn profiles_list() -> Result<Vec<String>, String> {
+    Ok(read_profiles().into_keys().collect())
+}
+
+/// Сохранить текущие настройки под именем профиля; возвращает список имён.
+#[tauri::command]
+fn profile_save(name: String, cfg: Config) -> Result<Vec<String>, String> {
+    let name = valid_profile_name(&name)?;
+    let mut map = read_profiles();
+    map.insert(name, cfg);
+    write_profiles(&map)?;
+    Ok(map.into_keys().collect())
+}
+
+/// Применить профиль: вернуть сохранённый Config (фронтенд заполнит форму).
+#[tauri::command]
+fn profile_apply(name: String) -> Result<Config, String> {
+    read_profiles()
+        .remove(name.trim())
+        .ok_or_else(|| format!("профиль «{name}» не найден"))
+}
+
+/// Удалить профиль; возвращает список имён.
+#[tauri::command]
+fn profile_delete(name: String) -> Result<Vec<String>, String> {
+    let mut map = read_profiles();
+    map.remove(name.trim());
+    write_profiles(&map)?;
+    Ok(map.into_keys().collect())
+}
+
+// --------------------------------------------------------------------------
+// Недавние файлы (history.json) — меню «Недавние» в боковой панели
+// --------------------------------------------------------------------------
+
+#[derive(Serialize, Deserialize, Clone)]
+pub struct HistoryEntry {
+    /// sign | verify | sign-file | batch
+    pub action: String,
+    pub path: String,
+    pub ts: String,
+}
+
+fn history_path() -> std::path::PathBuf {
+    Config::data_dir().join("history.json")
+}
+
+fn read_history() -> Vec<HistoryEntry> {
+    std::fs::read(history_path())
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+
+fn write_history(list: &[HistoryEntry]) -> Result<(), String> {
+    let path = history_path();
+    let tmp = path.with_extension("json.tmp");
+    let bytes = serde_json::to_vec(list).map_err(err)?;
+    std::fs::write(&tmp, bytes).map_err(err)?;
+    std::fs::rename(&tmp, &path).map_err(err)?;
+    Ok(())
+}
+
+/// Недавние файлы, новые первыми.
+#[tauri::command]
+fn history_list(limit: Option<usize>) -> Result<Vec<HistoryEntry>, String> {
+    let list = read_history();
+    Ok(list.into_iter().take(limit.unwrap_or(12)).collect())
+}
+
+/// Запомнить файл в истории (дубликаты action+path схлопываются).
+#[tauri::command]
+fn history_add(action: String, path: String) -> Result<Vec<HistoryEntry>, String> {
+    let action = action.trim().to_string();
+    let path = path.trim().to_string();
+    if action.is_empty() || path.is_empty() {
+        return Err("пустые action/path".into());
+    }
+    let mut list = read_history();
+    list.retain(|e| !(e.action == action && e.path == path));
+    list.insert(
+        0,
+        HistoryEntry {
+            action,
+            path,
+            ts: chrono::Local::now().format("%Y-%m-%d %H:%M").to_string(),
+        },
+    );
+    list.truncate(50);
+    write_history(&list)?;
+    Ok(list.into_iter().take(12).collect())
+}
+
+// --------------------------------------------------------------------------
+// Разное: подписи в PDF, проверка обновлений, открытие ссылки
+// --------------------------------------------------------------------------
+
+/// Сколько подписей уже есть в PDF (бейдж «будет добавлена N+1-я»).
+#[tauri::command]
+fn pdf_signature_count(path: String) -> Result<usize, String> {
+    esign_pdf::count_signatures(std::path::Path::new(&path)).map_err(err)
+}
+
+/// Проверка обновлений на GitHub Releases. Ошибка сети — не фатальная:
+/// фронтенд показывает баннер только при update_available = true.
+#[tauri::command]
+async fn update_check() -> esign_core::update::UpdateInfo {
+    let fallback = |notes: String| esign_core::update::UpdateInfo {
+        current: env!("CARGO_PKG_VERSION").to_string(),
+        latest: String::new(),
+        update_available: false,
+        url: "https://github.com/M1stret/EZP/releases".to_string(),
+        notes,
+    };
+    match tauri::async_runtime::spawn_blocking(esign_core::update::check_for_update).await {
+        Ok(Ok(info)) => info,
+        Ok(Err(e)) => fallback(e.to_string()),
+        Err(e) => fallback(format!("проверка прервалась: {e}")),
+    }
+}
+
+/// Открыть ссылку в браузере. Разрешены только страницы релизов EZP.
+#[tauri::command]
+fn open_url(url: String) -> Result<(), String> {
+    if !url.starts_with("https://github.com/M1stret/EZP") {
+        return Err("разрешено открывать только страницы релизов EZP".into());
+    }
+    #[cfg(target_os = "windows")]
+    let cmd = std::process::Command::new("cmd").args(["/c", "start", "", &url]).spawn();
+    #[cfg(target_os = "macos")]
+    let cmd = std::process::Command::new("open").arg(&url).spawn();
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    let cmd = std::process::Command::new("xdg-open").arg(&url).spawn();
+    cmd.map(|_| ()).map_err(|e| format!("не удалось открыть ссылку: {e}"))
+}
+
 /// Запустить внешнюю команду не нужно: всё внутри. Точка входа — `run()`.
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -720,7 +896,16 @@ pub fn run() {
             app_info,
             open_folder,
             file_meta,
-            count_pdfs
+            count_pdfs,
+            profiles_list,
+            profile_save,
+            profile_apply,
+            profile_delete,
+            history_list,
+            history_add,
+            pdf_signature_count,
+            update_check,
+            open_url
         ])
         .setup(|app| {
             let win = app.get_webview_window("main").ok_or("нет окна")?;

@@ -145,6 +145,30 @@ def cmd_sign_file(target: Path, data_dir: Path, password: str) -> int:
     print(f"PY_SIGNFILE_OK: {sig_path}")
     return 0
 
+def cmd_sign_pdf_variant(src: Path, dst: Path, data_dir: Path, password: str, variant: str) -> int:
+    """pyHanko с sha1 (унаследованный вариант) или prefer_pss."""
+    from pyhanko.pdf_utils.incremental_writer import IncrementalPdfFileWriter
+    from pyhanko.sign import signers
+
+    prefer_pss = variant == "pss"
+    md = "sha1" if variant == "sha1" else "sha256"
+    signer = signers.SimpleSigner.load_pkcs12(
+        pfx_file=cert_dir(data_dir) / "cert.pfx",
+        passphrase=password.encode() or None,
+        prefer_pss=prefer_pss)
+    if signer is None:
+        print("PY_SIGN_FAIL: не удалось открыть cert.pfx")
+        return 4
+    meta = signers.PdfSignatureMetadata(
+        field_name="Signature_Variant", reason="interop variant", md_algorithm=md)
+    with src.open("rb") as fin:
+        w = IncrementalPdfFileWriter(fin)
+        out = signers.sign_pdf(w, meta, signer=signer)
+        with dst.open("wb") as fout:
+            fout.write(out.getvalue())
+    print(f"PY_SIGN_OK: {dst}")
+    return 0
+
 
 def main(argv):
     if len(argv) < 3:
@@ -157,6 +181,8 @@ def main(argv):
         return cmd_verify_sig(Path(args[0]), Path(args[1]), Path(args[2]))
     if cmd == "sign-pdf" and len(args) == 4:
         return cmd_sign_pdf(Path(args[0]), Path(args[1]), Path(args[2]), args[3])
+    if cmd == "sign-pdf-variant" and len(args) == 5:
+        return cmd_sign_pdf_variant(Path(args[0]), Path(args[1]), Path(args[2]), args[3], args[4])
     if cmd == "sign-file" and len(args) == 3:
         return cmd_sign_file(Path(args[0]), Path(args[1]), args[2])
     print("неверные аргументы\n" + __doc__)

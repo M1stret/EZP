@@ -1,0 +1,16 @@
+# Текстовые файлы: LF в репозитории и при checkout (иначе bash-скрипты ломаются)
+* text=auto eol=lf
+
+# Бинарные файлы: никакой нормализации (Windows checkout с autocrlf портил PDF →
+# "invalid file trailer" в тесте scan::tests::demo_pdf_is_clean)
+*.pdf binary
+*.png binary
+*.jpg binary
+*.ico binary
+*.ttf binary
+*.otf binary
+*.pfx binary
+*.p12 binary
+*.der binary
+*.zip binary
+*.whl binary

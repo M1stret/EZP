@@ -9,6 +9,7 @@
 #      Python проверяет; Python подписывает PDF/.sig → Rust проверяет;
 #   C. Rust проверяет demo_signed_pyhanko.pdf из репозитория (подписан Python-версией).
 #   D. Иностранные подписи pyHanko: SHA-1 (legacy) и RSASSA-PSS.
+#   F. ECDSA P-256: Python создаёт EC-приложение → подписывает .sig и PDF → Rust проверяет.
 # Ничего в репозитории не меняется: все файлы — во временном каталоге.
 set -euo pipefail
 
@@ -144,5 +145,27 @@ set -e
 if [ "$RC" -ne 0 ]; then
   echo "  (не пройдено: возможно, demo_signed_pyhanko.pdf подписан другим ключом, которого нет в репозитории)"
 fi
+
+# ---------------------------------------------------------------- F. ECDSA P-256
+ECAPP="$WORK/ecapp"
+step "F1. Python: генерируется EC P-256 приложение (cert.pfx + cert.pem)"
+mkdir -p "$ECAPP"
+$PY gen-ec "$ECAPP" "$PW" || fail "F1 gen-ec"
+
+step "F2. Python: sign-file (EC, NoAttributes)"
+printf 'interop: EC-document\n' > "$WORK/ecdoc.txt"
+$PY sign-file "$WORK/ecdoc.txt" "$ECAPP" "$PW" || fail "F2 python sign-file ec"
+
+step "F3. Rust: verify-file (EC .sig от Python)"
+export ESIGN_DATA_DIR="$ECAPP"
+"$SIGN" verify-file "$WORK/ecdoc.txt" "$WORK/ecdoc.txt.sig" || fail "F3 rust verify-file ec"
+
+step "F4. Rust: verify-sig (Python-сторона ECDSA поддерживается interop-скриптом)"
+$PY verify-sig "$WORK/ecdoc.txt" "$WORK/ecdoc.txt.sig" "$ECAPP" || fail "F4 python verify-sig ec"
+
+step "F5. Python: sign-pdf (EC) → Rust: verify"
+$PY sign-pdf "$HERE/demo.pdf" "$WORK/ec_signed.pdf" "$ECAPP" "$PW" || fail "F5a python sign-pdf ec"
+"$SIGN" verify "$WORK/ec_signed.pdf" || fail "F5b rust verify ec pdf"
+export ESIGN_DATA_DIR="$RUSTDATA_PY"
 
 printf '\n\033[1;32mИНТЕРОП: ВСЕ ОБЯЗАТЕЛЬНЫЕ ШАГИ ПРОЙДЕНЫ\033[0m\n'

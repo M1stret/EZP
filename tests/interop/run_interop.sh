@@ -24,6 +24,7 @@ PW='Interop-Test-2026!'
 WORK="$(mktemp -d -t ezp-interop-XXXXXX)"
 trap 'echo "каталог: $WORK"' EXIT
 
+export PYTHONUTF8=1  # Windows: stdout — UTF-8, иначе Cyrillic в print() падает с cp1252 UnicodeEncodeError
 export ESIGN_KEY_PASSWORD="$PW"
 export ESIGN_DATA_DIR="$WORK/rustdata"
 mkdir -p "$ESIGN_DATA_DIR"

@@ -458,3 +458,20 @@ h1, h2, h3 { margin: 0; }
   background: var(--accent-soft); border-bottom: 1px solid var(--border); color: var(--text);
 }
 .update-text { flex: 1; }
+/* --- Токен (PKCS#11) --- */
+.token-chip { display: flex; align-items: center; gap: 8px; margin: 10px 0 0; padding: 8px 12px; border-radius: var(--radius-sm); background: var(--accent-soft); color: var(--accent-active); font-size: 12.5px; }
+.token-chip .icon { width: 16px; height: 16px; flex: 0 0 auto; }
+.token-chip-hint { color: inherit; opacity: .75; font-family: var(--mono, monospace); }
+.token-chip.hidden { display: none; }
+.token-inventory { margin-top: 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--shade); max-height: 280px; overflow: auto; }
+.token-inventory.hidden { display: none; }
+.token-inv-list { padding: 8px; display: grid; gap: 6px; }
+.token-inv-slot { font-size: 12.5px; padding: 6px 8px; color: var(--text-2); border-bottom: 1px solid var(--border); }
+.token-inv-slot b { color: var(--text); }
+.token-inv-item { display: block; width: 100%; text-align: left; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--card-bg); color: var(--text); cursor: pointer; font-size: 12.5px; }
+.token-inv-item.static { cursor: default; }
+button.token-inv-item.pick:hover { border-color: var(--accent); background: var(--accent-soft); }
+.token-inv-empty { font-size: 12.5px; color: var(--text-2); padding: 8px; }
+.token-inv-empty.small { padding: 4px 8px; font-size: 11.5px; }
+.token-inv-empty.error { color: var(--error); }
+.token-inv-warn { color: var(--warning); }

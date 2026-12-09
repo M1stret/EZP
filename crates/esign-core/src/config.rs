@@ -7,6 +7,35 @@ use serde::{Deserialize, Serialize};
 
 use crate::{CoreError, Result};
 
+/// Предпочтения подписи ключом на токене (PKCS#11).
+/// PIN здесь не хранится — он вводится при каждом подписании и живёт только в памяти.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TokenPrefs {
+    /// Если включено, кнопка «Подписать» использует ключ на токене, а не cert.pfx.
+    pub enabled: bool,
+    /// Путь к модулю PKCS#11 (`C:\\Windows\\System32\\eTPKCS11.dll`, `/usr/lib/softhsm/libsofthsm2.so`, …).
+    pub module: String,
+    /// `CKA_LABEL` закрытого ключа на токене.
+    pub key_label: String,
+    /// Числовой ID слота строкой; пусто — первый слот со вставленным токеном.
+    pub slot: String,
+    /// Необязательный файл сертификата (PEM/DER), если сертификат не читается с токена.
+    pub cert_path: String,
+}
+
+impl Default for TokenPrefs {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            module: String::new(),
+            key_label: String::new(),
+            slot: String::new(),
+            cert_path: String::new(),
+        }
+    }
+}
+
 /// Настройки подписи. Поля 1-в-1 как в Python `config.json`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Config {
@@ -96,6 +125,9 @@ pub struct Config {
     pub stamp_show_validity: bool,
     #[serde(default)]
     pub stamp_show_serial: bool,
+    /// Ключ на токене (PKCS#11). Python-версия этот ключ игнорирует.
+    #[serde(default)]
+    pub token: TokenPrefs,
 }
 
 fn default_country() -> String {
@@ -175,6 +207,7 @@ impl Default for Config {
             stamp_show_city: false,
             stamp_show_validity: false,
             stamp_show_serial: false,
+            token: TokenPrefs::default(),
         }
     }
 }

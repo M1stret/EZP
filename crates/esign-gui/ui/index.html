@@ -111,6 +111,7 @@
               <button class="seg-btn active" data-mode="pdf">PDF со штампом</button>
               <button class="seg-btn" data-mode="file">Любой файл → .sig</button>
             </div>
+            <div class="token-chip hidden"><svg class="icon"><use href="#i-key"/></svg><span>Подпись ключом на токене (PKCS#11)</span><span class="token-chip-hint muted"></span></div>
 
             <div class="card" id="signPdfPane">
               <h2 class="card-title">Документ</h2>
@@ -216,6 +217,7 @@
           <div class="stack">
             <div class="card">
               <h2 class="card-title">Папка с документами</h2>
+              <div class="token-chip hidden"><svg class="icon"><use href="#i-key"/></svg><span>Подпись ключом на токене (PKCS#11)</span><span class="token-chip-hint muted"></span></div>
               <div class="drop" id="dzBatch" tabindex="0" role="button">
                 <svg class="icon drop-icon"><use href="#i-folder-open"/></svg>
                 <div class="drop-title">Перетащите папку с PDF</div>
@@ -520,6 +522,27 @@
               </div>
             </div>
 
+
+            <div class="card">
+              <h2 class="card-title">Токен (PKCS#11)</h2>
+              <p class="muted small" style="margin-bottom:10px">Подпись ключом, который не покидает устройство (RuToken, JaCarta, eToken и др.). Модуль, метка ключа и слот — не секреты. PIN вводится при каждом подписании и на диск не сохраняется.</p>
+              <div class="rows">
+                <label class="row"><span class="row-text"><span class="row-title">Использовать токен по умолчанию</span><span class="row-sub">Кнопки «Подписать» будут просить PIN и подписывать ключом на токене вместо cert.pfx</span></span><input type="checkbox" class="switch" name="token_enabled" id="tokenEnabled" /></label>
+              </div>
+              <div class="field"><label>Модуль PKCS#11 (.dll / .so / .dylib)</label><div class="color-row"><input type="text" name="token_module" id="tokenModule" class="mono" placeholder="C:\Windows\System32\eTPKCS11.dll · /usr/lib/softhsm/libsofthsm2.so" autocomplete="off" /><button type="button" class="btn" id="btnPickModule">Выбрать…</button></div></div>
+              <div class="field-row">
+                <div class="field"><label>Метка закрытого ключа (CKA_LABEL)</label><input type="text" name="token_key_label" id="tokenKeyLabel" placeholder="Например: «Подпись»" autocomplete="off" /></div>
+                <div class="field"><label>Номер слота <span class="muted">(пусто — первый со вставленным токеном)</span></label><input type="number" name="token_slot" id="tokenSlot" min="0" step="1" placeholder="пусто" /></div>
+              </div>
+              <div class="field"><label>Сертификат (необязательно) <span class="muted">PEM/DER — если сертификат не читается с токена</span></label><div class="color-row"><input type="text" name="token_cert_path" id="tokenCertPath" class="mono" placeholder="пусто — читать сертификат с токена" autocomplete="off" /><button type="button" class="btn" id="btnPickTokenCert">Выбрать…</button></div></div>
+              <div class="actions">
+                <button type="button" class="btn flat" id="btnTokenInventory"><svg class="icon"><use href="#i-key"/></svg>Проверить модуль</button>
+                <label class="check-item"><input type="checkbox" id="tokenInventoryLogin" /> С PIN (метки закрытых ключей, как «token-info --login»)</label>
+              </div>
+              <div class="token-inventory hidden" id="tokenInventoryBox"><div id="tokenInventoryList" class="token-inv-list"></div></div>
+              <p class="note">Только RSA (PKCS#1 v1.5 + SHA-256) и ECDSA (P-256/SHA-256, P-384/SHA-384). ГОСТ-механизмы не поддерживаются — как и в CLI.</p>
+            </div>
+
             <div class="card">
               <h2 class="card-title">Доверие и просмотрщики</h2>
               <p class="muted small" style="margin-bottom:10px">FineReader, Acrobat и браузеры могут показывать «подпись недействительна» или «неизвестный издатель», пока ваш самоподписанный сертификат не добавлен в хранилище доверия. Сама подпись при этом математически верна — вопрос только в доверии издателю.</p>
@@ -591,6 +614,21 @@
       <div class="dialog-foot">
         <button class="btn flat" id="pwCancel">Отмена</button>
         <button class="btn suggested" id="pwOk">Разблокировать</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-backdrop hidden" id="pinModal">
+    <div class="dialog" role="dialog" aria-modal="true">
+      <div class="dialog-body">
+        <h3 class="dialog-title" id="pinModalMessage">Введите PIN токена</h3>
+        <p class="muted small" id="pinModalHint"></p>
+        <div class="field"><input type="password" id="pinInput" placeholder="PIN токена" autocomplete="off" /></div>
+        <div class="inline-error hidden" id="pinError"></div>
+      </div>
+      <div class="dialog-foot">
+        <button class="btn flat" id="btnPinCancel">Отмена</button>
+        <button class="btn suggested" id="btnPinOk">Продолжить</button>
       </div>
     </div>
   </div>

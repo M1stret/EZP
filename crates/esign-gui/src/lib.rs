@@ -191,6 +191,22 @@ fn validate_config(cfg: &Config) -> Result<(), String> {
     if !cfg.email.is_empty() && !cfg.email.contains('@') {
         return Err("email должен содержать @.".into());
     }
+    if cfg.token.enabled {
+        if cfg.token.module.trim().is_empty() {
+            return Err("Токен: укажите путь к модулю PKCS#11.".into());
+        }
+        if cfg.token.key_label.trim().is_empty() {
+            return Err("Токен: укажите метку закрытого ключа.".into());
+        }
+        let slot = cfg.token.slot.trim();
+        if !slot.is_empty() && slot.parse::<u64>().is_err() {
+            return Err(format!("Токен: слот «{slot}» — не число (пусто — первый со вставленным токеном)."));
+        }
+        let cert = cfg.token.cert_path.trim();
+        if !cert.is_empty() && !std::path::Path::new(cert).is_file() {
+            return Err(format!("Токен: сертификат не найден: {cert}"));
+        }
+    }
     Ok(())
 }
 
@@ -285,21 +301,16 @@ pub struct BatchReport {
     pub items: Vec<BatchItem>,
 }
 
-#[tauri::command]
-async fn sign_batch(
-    app: tauri::AppHandle,
-    state: State<'_, AppState>,
-    folder: String,
-    invisible: bool,
-    allow_active: bool,
+/// Общий цикл пакетного подписания: папка → signed/<имя>_signed.pdf + _batch_report.txt.
+/// `sign(src, dst)` — подписыватель (pfx или токен).
+fn run_batch(
+    app: &tauri::AppHandle,
+    folder: &std::path::Path,
+    mut sign: impl FnMut(&std::path::Path, &std::path::Path) -> esign_pdf::Result<SignResult>,
 ) -> Result<BatchReport, String> {
-    let cfg = state.cfg.lock().unwrap().clone();
-    let password = current_password(&state)?;
-    let folder = std::path::PathBuf::from(folder);
     if !folder.is_dir() {
         return Err("Это не папка.".into());
     }
-    tauri::async_runtime::spawn_blocking(move || {
         let out_dir = folder.join("signed");
         std::fs::create_dir_all(&out_dir).map_err(err)?;
         let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(&folder)
@@ -330,7 +341,7 @@ async fn sign_batch(
                 "{}_signed.pdf",
                 src.file_stem().unwrap_or_default().to_string_lossy()
             ));
-            let item = match sign_one(src, &dst, &cfg, password.as_deref(), invisible, allow_active) {
+            let item = match sign(src, &dst) {
                 Ok(_) => {
                     report.done += 1;
                     txt.push_str(&format!("{name} | OK\n"));
@@ -358,9 +369,175 @@ async fn sign_batch(
         let _ = std::fs::write(&report_path, &txt);
         report.report_path = report_path.to_string_lossy().into_owned();
         Ok(report)
+}
+
+#[tauri::command]
+async fn sign_batch(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    folder: String,
+    invisible: bool,
+    allow_active: bool,
+) -> Result<BatchReport, String> {
+    let cfg = state.cfg.lock().unwrap().clone();
+    let password = current_password(&state)?;
+    let folder = std::path::PathBuf::from(folder);
+    tauri::async_runtime::spawn_blocking(move || {
+        run_batch(&app, &folder, |src, dst| {
+            sign_one(src, dst, &cfg, password.as_deref(), invisible, allow_active)
+        })
     })
     .await
     .map_err(err)?
+}
+
+#[tauri::command]
+async fn sign_batch_token(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    folder: String,
+    invisible: bool,
+    allow_active: bool,
+    pin: Option<String>,
+) -> Result<BatchReport, String> {
+    let cfg = state.cfg.lock().unwrap().clone();
+    let folder = std::path::PathBuf::from(folder);
+    tauri::async_runtime::spawn_blocking(move || {
+        let token = open_token_session(&cfg, pin)?;
+        run_batch(&app, &folder, |src, dst| {
+            esign_pdf::sign_one_external(src, dst, &cfg, &token, invisible, allow_active)
+        })
+    })
+    .await
+    .map_err(err)?
+}
+
+// --------------------------------------------------------------------------
+// Токен (PKCS#11): C_Sign внутри устройства, PIN нигде не хранится
+// --------------------------------------------------------------------------
+
+/// Собрать TokenSpec из сохранённых настроек; понятные ошибки вместо паники.
+fn token_spec_from_cfg(cfg: &Config) -> Result<esign_core::pkcs11::TokenSpec, String> {
+    let module = cfg.token.module.trim();
+    if module.is_empty() {
+        return Err("В настройках не указан путь к модулю PKCS#11 (раздел «Токен (PKCS#11)»).".into());
+    }
+    let key_label = cfg.token.key_label.trim();
+    if key_label.is_empty() {
+        return Err("В настройках не указана метка закрытого ключа (раздел «Токен (PKCS#11)»).".into());
+    }
+    let slot = match cfg.token.slot.trim() {
+        "" => None,
+        s => Some(
+            s.parse::<u64>()
+                .map_err(|_| format!("Слот «{s}» — не число. Оставьте пустым для первого слота с токеном."))?,
+        ),
+    };
+    let cert_path = match cfg.token.cert_path.trim() {
+        "" => None,
+        p => Some(std::path::PathBuf::from(p)),
+    };
+    Ok(esign_core::pkcs11::TokenSpec {
+        module: std::path::PathBuf::from(module),
+        slot,
+        key_label: key_label.to_string(),
+        cert_path,
+    })
+}
+
+/// Открыть сессию токена: PIN нужен один раз на операцию (пакет — один вход).
+/// PIN не сохраняется — живёт только в lock-памяти SecretHolder и зануляется при выходе.
+fn open_token_session(cfg: &Config, pin: Option<String>) -> Result<esign_core::pkcs11::TokenSession, String> {
+    let spec = token_spec_from_cfg(cfg)?;
+    let pin = pin
+        .map(|p| p.trim_end_matches(['\r', '\n']).to_string())
+        .filter(|p| !p.is_empty())
+        .ok_or_else(|| "Нужен PIN токена.".to_string())?;
+    let mut holder = SecretHolder::new();
+    holder.set(&pin);
+    esign_core::pkcs11::TokenSession::open(&spec, &holder).map_err(err)
+}
+
+/// Инвентаризация модуля для кнопки «Проверить модуль» в настройках.
+/// Без PIN — слоты и сертификаты; с PIN — дополнительно метки закрытых ключей.
+#[tauri::command]
+async fn token_inventory(module: String, slot: Option<u64>, pin: Option<String>) -> Result<esign_core::pkcs11::TokenInventory, String> {
+    let module = module.trim().to_string();
+    if module.is_empty() {
+        return Err("Укажите путь к модулю PKCS#11.".into());
+    }
+    if !std::path::Path::new(&module).exists() {
+        return Err(format!("Модуль PKCS#11 не найден: {module}"));
+    }
+    let spec = esign_core::pkcs11::TokenSpec {
+        module: std::path::PathBuf::from(module),
+        slot,
+        key_label: String::new(),
+        cert_path: None,
+    };
+    let holder = pin
+        .map(|p| p.trim_end_matches(['\r', '\n']).to_string())
+        .filter(|p| !p.is_empty())
+        .map(|p| {
+            let mut h = SecretHolder::new();
+            h.set(&p);
+            h
+        });
+    tauri::async_runtime::spawn_blocking(move || esign_core::pkcs11::inventory(&spec, holder.as_ref()))
+        .await
+        .map_err(err)?
+        .map_err(err)
+}
+
+#[tauri::command]
+async fn sign_pdf_token(
+    state: State<'_, AppState>,
+    path: String,
+    out_path: Option<String>,
+    invisible: bool,
+    allow_active: bool,
+    pin: Option<String>,
+) -> Result<SignResult, String> {
+    let cfg = state.cfg.lock().unwrap().clone();
+    let src = std::path::PathBuf::from(&path);
+    let dst = match out_path {
+        Some(p) if !p.is_empty() => std::path::PathBuf::from(p),
+        _ => src.with_file_name(format!(
+            "{}_signed.pdf",
+            src.file_stem().unwrap_or_default().to_string_lossy()
+        )),
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        let token = open_token_session(&cfg, pin)?;
+        esign_pdf::sign_one_external(&src, &dst, &cfg, &token, invisible, allow_active).map_err(err)
+    })
+    .await
+    .map_err(err)?
+}
+
+#[tauri::command]
+async fn sign_file_token(
+    state: State<'_, AppState>,
+    path: String,
+    pin: Option<String>,
+) -> Result<SignFileResult, String> {
+    let cfg = state.cfg.lock().unwrap().clone();
+    let target = std::path::PathBuf::from(&path);
+    let (sig_path, hash) = tauri::async_runtime::spawn_blocking(move || {
+        let token = open_token_session(&cfg, pin)?;
+        let hash = esign_core::cms::sign_detached_external(&cfg, &target, &token).map_err(err)?;
+        let sig = target.with_file_name(format!(
+            "{}.sig",
+            target.file_name().unwrap_or_default().to_string_lossy()
+        ));
+        Ok::<_, String>((sig, hash))
+    })
+    .await
+    .map_err(err)??;
+    Ok(SignFileResult {
+        sig_path: sig_path.to_string_lossy().into_owned(),
+        hash: esign_core::config::fp_grouped(&hash),
+    })
 }
 
 #[derive(Serialize)]
@@ -886,7 +1063,11 @@ pub fn run() {
             install_root_cert,
             sign_pdf,
             sign_batch,
+            sign_batch_token,
             sign_file,
+            sign_pdf_token,
+            sign_file_token,
+            token_inventory,
             verify_pdf,
             verify_file,
             scan_pdf,

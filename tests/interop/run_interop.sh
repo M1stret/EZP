@@ -16,7 +16,9 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 SIGN="${1:-$ROOT/target/debug/esign}"
 PYAPP_SRC="${2:-/home/user/EZP/esign}"
-PY="python3 $HERE/interop.py"
+# Windows Git Bash: setup-python даёт `python`, `python3` может отсутствовать
+if command -v python3 >/dev/null 2>&1; then PYTHON=python3; else PYTHON=python; fi
+PY="$PYTHON $HERE/interop.py"
 PW='Interop-Test-2026!'
 
 WORK="$(mktemp -d -t ezp-interop-XXXXXX)"
@@ -60,7 +62,7 @@ $PY verify-sig "$WORK/doc.pdf" "$WORK/doc.pdf.sig" "$ESIGN_DATA_DIR" || fail "A4
 step "B1. Python: generate_cert.py (тот же формат PKCS#12, что у пользователей)"
 cp -r "$PYAPP_SRC" "$WORK/pyapp"
 rm -rf "$WORK/pyapp/cert" "$WORK/pyapp/cert_archive_"* "$WORK/pyapp/audit.db"
-( cd "$WORK/pyapp" && ESIGN_KEY_PASSWORD="$PW" python3 generate_cert.py ) || fail "B1 python generate_cert"
+( cd "$WORK/pyapp" && ESIGN_KEY_PASSWORD="$PW" "$PYTHON" generate_cert.py ) || fail "B1 python generate_cert"
 
 step "B2. Rust: читает Python-овский cert.pfx (cert-info + подпись)"
 RUSTDATA_PY="$ESIGN_DATA_DIR"
@@ -87,7 +89,7 @@ export ESIGN_DATA_DIR="$RUSTDATA_PY"
 
 step "B5. Python sign_pdf.py (как у пользователей; невидимая, чтобы не требовать шрифтов) → Rust проверяет"
 set +e
-( cd "$WORK/pyapp" && cp "$HERE/demo.pdf" ./demo_b5.pdf && ESIGN_KEY_PASSWORD="$PW" python3 sign_pdf.py demo_b5.pdf "$WORK/pyapp_signed.pdf" --invisible --allow-active )
+( cd "$WORK/pyapp" && cp "$HERE/demo.pdf" ./demo_b5.pdf && ESIGN_KEY_PASSWORD="$PW" "$PYTHON" sign_pdf.py demo_b5.pdf "$WORK/pyapp_signed.pdf" --invisible --allow-active )
 RC=$?
 set -e
 if [ "$RC" -eq 0 ] && [ -f "$WORK/pyapp_signed.pdf" ]; then

@@ -1326,7 +1326,7 @@ dependencies = [
 
 [[package]]
 name = "esign-core"
-version = "0.4.1"
+version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -1360,7 +1360,7 @@ dependencies = [
 
 [[package]]
 name = "esign-gui"
-version = "0.4.1"
+version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -1375,7 +1375,7 @@ dependencies = [
 
 [[package]]
 name = "esign-pdf"
-version = "0.4.1"
+version = "0.1.0"
 dependencies = [
  "ab_glyph",
  "chrono",

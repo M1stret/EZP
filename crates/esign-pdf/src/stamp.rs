@@ -92,13 +92,13 @@ pub fn compose_lines(cfg: &Config, fp_grouped: &str) -> Vec<String> {
             }
         }
     }
-    if cfg.stamp_show_fingerprint {
+    let fp_parts: Vec<&str> = fp_grouped.split_whitespace().collect();
+    if cfg.stamp_show_fingerprint && !fp_parts.is_empty() {
         v.push("Сертификат (SHA-256):".to_string());
         let groups: Vec<String> = (0..16)
             .map(|i| {
-                fp_grouped
-                    .split_whitespace()
-                    .nth(i)
+                fp_parts
+                    .get(i)
                     .map(|s| s.to_string())
                     .unwrap_or_else(|| "    ".to_string())
             })

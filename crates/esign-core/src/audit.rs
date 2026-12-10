@@ -1,9 +1,12 @@
-//! Append-only журнал с хэш-цепочкой — порт `Audit` из `esign_common.py`.
+//! Журнал с хэш-цепочкой — порт `Audit` из `esign_common.py`.
 //!
 //! Каждая запись: `row_hash = SHA-256(prev_hash + "|" + поля)`.
 //! Подчистить или подменить середину истории невозможно незаметно:
-//! `verify_chain()` это обнаруживает. Схема SQLite и формула хэша —
-//! те же, что в Python: старые `audit.db` читаются и проверяются.
+//! `verify_chain()` это обнаруживает. Единственное исключение —
+//! явная очистка по запросу пользователя (`clear()`, кнопка в GUI):
+//! журнал удаляется целиком, цепочка начинается заново.
+//! Схема SQLite и формула хэша — те же, что в Python: старые `audit.db`
+//! читаются и проверяются.
 
 use std::path::{Path, PathBuf};
 
@@ -369,6 +372,17 @@ impl Audit {
         std::fs::write(path, "\u{feff}".to_string() + &csv)?;
         Ok(())
     }
+
+    /// Удалить все записи журнала (по явному запросу пользователя).
+    /// Возвращает число удалённых строк. Хэш-цепочка начинается заново.
+    pub fn clear(&self) -> Result<u64> {
+        let con = self.connect()?;
+        let n = con
+            .execute("DELETE FROM events", [])
+            .map_err(|e| CoreError::Audit(e.to_string()))?;
+        let _ = con.execute_batch("VACUUM");
+        Ok(n as u64)
+    }
 }
 
 /// Та же формула, что в Python: `SHA-256(prev + "|" + "|".join(fields))`.
@@ -376,4 +390,29 @@ fn hash_row(prev_hash: &str, fields: &[&str]) -> String {
     use sha2::{Digest, Sha256};
     let payload = format!("{}|{}", prev_hash, fields.join("|"));
     hex::encode(Sha256::digest(payload.as_bytes())).to_uppercase()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clear_wipes_rows_and_chain() {
+        let dir = std::env::temp_dir().join(format!("ezp_audit_clear_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::env::set_var("ESIGN_DATA_DIR", &dir);
+        let db = dir.join("audit.db");
+        let audit = Audit::open_at(&db).unwrap();
+        audit.log("test", "", "", "", "ok", "", None).unwrap();
+        audit.log("test2", "", "", "", "ok", "", None).unwrap();
+        let (intact, count) = audit.verify_chain().unwrap();
+        assert!(intact && count == 2);
+        let removed = audit.clear().unwrap();
+        assert_eq!(removed, 2);
+        let (intact, count) = audit.verify_chain().unwrap();
+        assert!(intact && count == 0);
+        let rows = audit.rows(10).unwrap();
+        assert!(rows.is_empty());
+        std::fs::remove_dir_all(&dir).ok();
+    }
 }

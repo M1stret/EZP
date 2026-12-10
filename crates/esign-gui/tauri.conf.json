@@ -25,10 +25,7 @@
     }
   },
   "bundle": {
-    "active": true,
-    "targets": [
-      "nsis"
-    ],
+    "active": false,
     "shortDescription": "Личная электронная подпись документов (PDF, любые файлы)",
     "longDescription": "EZP: подпись PDF с штампом и QR-кодом, PAdES (TSA/LTV), отсоединённые подписи, журнал с хеш-цепочкой.",
     "icon": [
@@ -37,33 +34,6 @@
       "icons/128x128@2x.png",
       "icons/icon.png",
       "icons/icon.ico"
-    ],
-    "windows": {
-      "webviewInstallMode": {
-        "type": "embedBootstrapper"
-      },
-      "nsis": {
-        "installMode": "currentUser",
-        "languages": [
-          "Russian",
-          "English"
-        ],
-        "installerIcon": "icons/icon.ico",
-        "uninstallerIcon": "icons/icon.ico",
-        "headerImage": "installer/header.bmp",
-        "uninstallerHeaderImage": "installer/header.bmp",
-        "sidebarImage": "installer/sidebar.bmp",
-        "installerHooks": "installer/hooks.nsh"
-      }
-    },
-    "fileAssociations": [
-      {
-        "ext": [
-          "pdf"
-        ],
-        "name": "PDF document",
-        "description": "PDF document for signing or verification"
-      }
     ]
   }
 }

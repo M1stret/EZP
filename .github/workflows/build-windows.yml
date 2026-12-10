@@ -2,13 +2,11 @@ name: Build Windows .exe
 
 # Собирает на сервере GitHub (Windows runner) готовые файлы для любого ПК:
 #   esign-cli-windows-x64/esign.exe   — консольная утилита (без зависимостей)
-#   ESign-windows-x64/ESign.exe       — графическое приложение (нужен WebView2:
-#                                       есть в Windows 11; установщик поставит его на Windows 10)
-#   ESign-windows-x64/ESign-setup.exe — установщик NSIS (в стиле программы)
-#   ESign-portable-windows-x64/ — портативная сборка (GUI + CLI + portable.txt;
-#                                 данные — в подпапке data\ рядом с exe)
+#   ESign-portable-windows-x64/       — портативная графическая сборка (GUI + CLI +
+#                                       portable.txt; данные — в data\ рядом с exe).
+#                                       Установщика нет — единственная форма распространения.
 # Результат: вкладка Actions → последний запуск → Artifacts.
-# Пуш тега вида v0.1.0 дополнительно создаёт Release с этими файлами.
+# Пуш тега вида v0.1.0 дополнительно создаёт Release: portable zip + checksums.txt.
 
 on:
   push:
@@ -65,19 +63,17 @@ jobs:
       - name: Install tauri-cli
         run: cargo install tauri-cli --version "^2" --locked
 
-      - name: Build GUI (Tauri 2, NSIS installer)
+      - name: Build GUI (Tauri 2, без бандла — только бинарь)
         working-directory: crates/esign-gui
-        run: cargo tauri build --bundles nsis
+        run: cargo tauri build --no-bundle
 
       - name: Collect artifacts
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path out\esign-cli-windows-x64, out\ESign-windows-x64, out\ESign-portable-windows-x64 | Out-Null
+          New-Item -ItemType Directory -Force -Path out\esign-cli-windows-x64, out\ESign-portable-windows-x64 | Out-Null
           Copy-Item target\release\esign.exe out\esign-cli-windows-x64\
-          Copy-Item crates\esign-gui\target\release\esign-gui.exe out\ESign-windows-x64\ESign.exe
-          Copy-Item crates\esign-gui\target\release\bundle\nsis\*.exe out\ESign-windows-x64\ -ErrorAction SilentlyContinue
-          Copy-Item README.md out\ESign-windows-x64\
-          # портативная версия: те же бинарники + маркер portable.txt (данные в data\ рядом)
+          # портативная версия — единственная графическая сборка: GUI + CLI + маркер portable.txt
+          # (данные в data\ рядом с exe). Установщика нет.
           Copy-Item crates\esign-gui\target\release\esign-gui.exe out\ESign-portable-windows-x64\ESign.exe
           Copy-Item target\release\esign.exe out\ESign-portable-windows-x64\esign.exe
           Copy-Item assets\portable\portable.txt out\ESign-portable-windows-x64\
@@ -109,10 +105,9 @@ jobs:
           Write-Host "signtool: $($signtool.FullName)"
           $files = @(
             'out\esign-cli-windows-x64\esign.exe',
-            'out\ESign-windows-x64\ESign.exe',
             'out\ESign-portable-windows-x64\esign.exe',
             'out\ESign-portable-windows-x64\ESign.exe'
-          ) + (Get-ChildItem 'out\ESign-windows-x64\*-setup.exe' | ForEach-Object { $_.FullName })
+          )
           foreach ($f in $files) {
             if (-not (Test-Path $f)) { Write-Host "пропускаю отсутствующий $f"; continue }
             & $signtool.FullName sign /f $pfx /p $env:WINDOWS_CSC_PFX_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /v $f
@@ -135,12 +130,6 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: ESign-windows-x64
-          path: out/ESign-windows-x64
-          if-no-files-found: error
-
-      - uses: actions/upload-artifact@v4
-        with:
           name: ESign-portable-windows-x64
           path: out/ESign-portable-windows-x64
           if-no-files-found: error
@@ -149,10 +138,7 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         run: |
-          Copy-Item out\esign-cli-windows-x64\esign.exe out\esign-cli-windows-x64.exe -Force -ErrorAction Stop
-          Copy-Item out\ESign-windows-x64\ESign.exe out\ESign-windows-x64.exe -Force -ErrorAction Stop
-          Copy-Item out\ESign-windows-x64\ESign_*-setup.exe out\ESign-setup-windows-x64.exe -Force -ErrorAction Stop
-          $files = @('out\esign-cli-windows-x64.exe', 'out\ESign-windows-x64.exe', 'out\ESign-setup-windows-x64.exe', 'out\ESign-portable-windows-x64.zip')
+          $files = @('out\ESign-portable-windows-x64.zip')
           $lines = foreach ($f in $files) {
             '{0}  {1}' -f (Get-FileHash $f -Algorithm SHA256).Hash.ToLower(), (Split-Path $f -Leaf)
           }
@@ -175,4 +161,4 @@ jobs:
         run: |
           $tag = "${{ github.ref_name }}"
           if (-not (gh release view $tag 2>$null)) { gh release create $tag --generate-notes --title "EZP $tag" }
-          gh release upload $tag out\esign-cli-windows-x64.exe out\ESign-windows-x64.exe out\ESign-setup-windows-x64.exe out\ESign-portable-windows-x64.zip out\checksums.txt --clobber
+          gh release upload $tag out\ESign-portable-windows-x64.zip out\checksums.txt --clobber

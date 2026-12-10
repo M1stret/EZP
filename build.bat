@@ -7,8 +7,8 @@ REM ============================================================================
 REM  Сборка EZP (Rust) для Windows.  Запуск в PowerShell:  .\build.bat   (в cmd: build.bat)
 REM
 REM    1) CLI  esign.exe           -> dist\esign.exe
-REM    2) GUI  ESign (Tauri 2)      -> dist\ESign.exe + установщик в
-REM                                   crates\esign-gui\target\release\bundle\
+REM    2) GUI  ESign (Tauri 2)      -> dist\ESign.exe (только бинарь; установщика нет —
+REM                                   распространение в виде портативного zip, как в Release)
 REM
 REM  Требования: Rust (https://rustup.rs) и, для него, компилятор C++ из
 REM  Visual Studio Build Tools. Если Rust нет — скрипт ставит его через winget
@@ -63,7 +63,7 @@ echo ============================================================
 echo  Готово:
 echo    dist\esign.exe           - консольная утилита
 echo    dist\ESign.exe           - графическое приложение
-echo    crates\esign-gui\target\release\bundle\nsis\*.exe - установщик
+echo    бандл/установщик не собирается (портативная версия)
 echo ============================================================
 pause
 exit /b 0

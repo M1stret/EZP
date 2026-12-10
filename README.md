@@ -28,17 +28,18 @@ tests/interop/  проверка совместимости с Python-верси
 
 | Файл | Что это |
 |---|---|
-| `ESign-setup-windows-x64.exe` | установщик графического приложения — для большинства пользователей |
-| `ESign-windows-x64.exe` | то же приложение одним файлом, без установки (нужен WebView2: в Windows 11 уже есть) |
-| `ESign-portable-windows-x64.zip` | портативная версия: распаковал куда угодно (хоть на флешку) и работай — всё, включая ключ и журнал, лежит в подпапке `data\` рядом с программой; внутри GUI и CLI |
-| `esign-cli-windows-x64.exe` | консольная утилита `esign` для командной строки и скриптов |
-| `checksums.txt` | SHA-256 всех файлов (проверка целостности скачанного) |
+| `ESign-portable-windows-x64.zip` | портативная версия (единственная графическая сборка): распаковал куда угодно (хоть на флешку) и работай — всё, включая ключ и журнал, лежит в подпапке `data\` рядом с программой; внутри GUI и CLI |
+| `checksums.txt` | SHA-256 архива (проверка целостности скачанного) |
+
+Установщика больше нет — проект отказался от него в пользу портативной версии
+(в перспективе — кроссплатформенность). WebView2 нужен только GUI-приложению:
+в Windows 11 он есть в системе; в Windows 10 поставьте WebView2 Evergreen.
 
 **Проверка целостности релиза** (рекомендуется):
 
 ```powershell
 # Windows (PowerShell), в папке со скачанными файлами:
-(Get-FileHash ESign-setup-windows-x64.exe -Algorithm SHA256).Hash.ToLower()
+(Get-FileHash ESign-portable-windows-x64.zip -Algorithm SHA256).Hash.ToLower()
 # сравните с строкой в checksums.txt
 ```
 
@@ -51,14 +52,14 @@ sha256sum -c checksums.txt
 Что с этим можно сделать и почему так происходит — [docs/SMARTSCREEN.md](docs/SMARTSCREEN.md).
 
 Самые свежие сборки из ветки `main` — вкладка **Actions** → последний успешный запуск *Build Windows .exe* → **Artifacts**
-(`esign-cli-windows-x64`, `ESign-windows-x64`, `ESign-portable-windows-x64`). Новый Release создаётся автоматически при публикации тега вида `v*`:
+(`esign-cli-windows-x64`, `ESign-portable-windows-x64`). Новый Release создаётся автоматически при публикации тега вида `v*`:
 `git tag v0.1.1 && git push origin v0.1.1`.
 
 ## Быстрый старт (Windows)
 
 Нужны [Rust stable](https://rustup.rs) (1.88+) и WebView2 (в Windows 11 уже есть; иначе Tauri скачает bootstrapper при установке).
 
-Всё сразу (CLI + GUI + установщик):
+Всё сразу (CLI + GUI, установщика нет):
 
 ```powershell
 git clone https://github.com/M1stret/EZP.git
@@ -66,15 +67,14 @@ cd EZP
 .\build.bat          # в PowerShell нужен префикс .\ ; в cmd — просто build.bat
 ```
 
-Результат: `dist\esign.exe` (консоль), `dist\ESign.exe` (окно),
-`crates\esign-gui\target\release\bundle\nsis\*.exe` (установщик).
+Результат: `dist\esign.exe` (консоль), `dist\ESign.exe` (окно).
 
 По шагам:
 
 ```bat
 cargo build --release                 :: esign-core + esign-pdf + esign-cli → target\release\esign.exe
 cd crates\esign-gui
-cargo tauri build                     :: установщик (NSIS/MSI) + target\release\esign-gui.exe
+cargo tauri build                     :: только бинарь (установщика нет) + target\release\esign-gui.exe
 cargo tauri dev                       :: режим разработчика с горячей перезагрузкой интерфейса
 ```
 
@@ -184,7 +184,8 @@ QR-код слева, если задан `verify_url`; цвет текста и
 `stamp_logo_height` (pt), путь — `stamp_logo_path`.
 
 **Расположение мышью**: **Настройки → Штамп → «Расположить на странице мышью…»** —
-страница (по реальным пропорциям, если выбран PDF) и штамп в натуральную величину;
+страница выбранного PDF отрисовывается как есть (локально, pdf.js), иначе белая
+страница A4 в реальных пропорциях; штамп в натуральную величину;
 перетаскивание мышью, изменение размера за уголок. X/Y/Ширина/Высота в config.json
 обновляются сами. PDF не обязателен — без него показывается A4.
 Предпросмотр в настройках — настоящий отрендеренный штамп, а не схема.

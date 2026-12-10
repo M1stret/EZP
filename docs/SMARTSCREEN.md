@@ -25,7 +25,7 @@ Windows SmartScreen показывает «Windows защитила ваш ко�
 | `WINDOWS_CSC_PFX_BASE64` | base64-содержимое `.pfx` кодового сертификата (`[Convert]::ToBase64String([IO.File]::ReadAllBytes('cert.pfx'))`) |
 | `WINDOWS_CSC_PFX_PASSWORD` | пароль от этого `.pfx` |
 
-Шаг подписывает `esign.exe`, `ESign.exe` (SHA-256, RFC 3161-метка
+Шаг подписывает `esign-cli.exe`, `ESign.exe` (SHA-256, RFC 3161-метка
 `timestamp.digicert.com`) **до** сборки portable zip и вычисления `checksums.txt`, поэтому хеши в релизе
 соответствуют уже подписанным файлам. Без секретов шаг тихо пропускается — релиз
 собирается как раньше. `.pfx` расшифровывается во временный файл на runner и удаляется
@@ -50,13 +50,13 @@ Windows SmartScreen показывает «Windows защитила ваш ко�
    `signpath-io/github-action-submit-signing-request` подписывает артефакты при пуше тега,
    секреты (`SIGNPATH_API_TOKEN`, `SIGNPATH_ORGANIZATION_ID`, slug проекта и политики)
    кладутся в настройки репозитория (Settings → Secrets and variables → Actions).
-4. Подпись применяется к `esign.exe` и `ESign.exe`; SmartScreen-предупреждение
+4. Подпись применяется к `esign-cli.exe` и `ESign.exe`; SmartScreen-предупреждение
    исчезает после накопления репутации (обычно несколько недель загрузок), но атрибуция
    «Publisher: SignPath Foundation / EZP» появляется сразу.
 
 Пока заявка не одобрена, подписать релиз можно вручную: скачать собранные файлы,
 отправить их в SignPath через веб-интерфейс, скачать подписанные и заменить ассеты релиза
-(`gh release upload v0.4.1 --clobber`).
+(`gh release upload v0.1.0 --clobber`).
 
 ### 3. Azure Trusted Signing (платно, дёшево, для организаций)
 

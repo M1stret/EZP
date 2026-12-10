@@ -6,7 +6,7 @@ title EZP — сборка
 REM ============================================================================
 REM  Сборка EZP (Rust) для Windows.  Запуск в PowerShell:  .\build.bat   (в cmd: build.bat)
 REM
-REM    1) CLI  esign.exe           -> dist\esign.exe
+REM    1) CLI  esign.exe           -> dist\esign-cli.exe
 REM    2) GUI  ESign (Tauri 2)      -> dist\ESign.exe (только бинарь; установщика нет —
 REM                                   распространение в виде портативного zip, как в Release)
 REM
@@ -56,12 +56,12 @@ if errorlevel 1 (popd & goto gui_failed)
 popd
 
 if not exist dist mkdir dist
-copy /y target\release\esign.exe dist\esign.exe >nul
+copy /y target\release\esign.exe dist\esign-cli.exe >nul
 copy /y crates\esign-gui\target\release\esign-gui.exe dist\ESign.exe >nul
 echo.
 echo ============================================================
 echo  Готово:
-echo    dist\esign.exe           - консольная утилита
+echo    dist\esign-cli.exe      - консольная утилита
 echo    dist\ESign.exe           - графическое приложение
 echo    бандл/установщик не собирается (портативная версия)
 echo ============================================================

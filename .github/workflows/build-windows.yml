@@ -75,9 +75,21 @@ jobs:
           # портативная версия — единственная графическая сборка: GUI + CLI + маркер portable.txt
           # (данные в data\ рядом с exe). Установщика нет.
           Copy-Item crates\esign-gui\target\release\esign-gui.exe out\ESign-portable-windows-x64\ESign.exe
-          Copy-Item target\release\esign.exe out\ESign-portable-windows-x64\esign.exe
+          Copy-Item target\release\esign.exe out\ESign-portable-windows-x64\esign-cli.exe
           Copy-Item assets\portable\portable.txt out\ESign-portable-windows-x64\
           Copy-Item assets\portable\README_PORTABLE.txt out\ESign-portable-windows-x64\
+          # На Windows файловые системы без учёта регистра: ESign.exe и esign.exe — один и
+          # тот же файл. Поэтому CLI в портативной папке называется esign-cli.exe.
+          # Контроль: ESign.exe — это GUI (подсистема 2) и НЕ совпадает с CLI.
+          $gui = 'out\ESign-portable-windows-x64\ESign.exe'
+          $cli = 'out\ESign-portable-windows-x64\esign-cli.exe'
+          if ((Get-FileHash $gui -Algorithm SHA256).Hash -eq (Get-FileHash $cli -Algorithm SHA256).Hash) {
+            throw "ESign.exe совпадает с CLI — GUI не попал в портативную папку"
+          }
+          $b = [IO.File]::ReadAllBytes($gui)
+          $pe = [BitConverter]::ToInt32($b, 0x3c)
+          $subsystem = [BitConverter]::ToUInt16($b, $pe + 24 + 68)
+          if ($subsystem -ne 2) { throw "ESign.exe: подсистема $subsystem (ожидалось 2 = GUI)" }
           Get-ChildItem -Recurse out | Select-Object FullName, Length
 
       # Подпись кодовым сертификатом — ТОЛЬКО для тегов и только если заданы секреты
@@ -105,7 +117,7 @@ jobs:
           Write-Host "signtool: $($signtool.FullName)"
           $files = @(
             'out\esign-cli-windows-x64\esign.exe',
-            'out\ESign-portable-windows-x64\esign.exe',
+            'out\ESign-portable-windows-x64\esign-cli.exe',
             'out\ESign-portable-windows-x64\ESign.exe'
           )
           foreach ($f in $files) {

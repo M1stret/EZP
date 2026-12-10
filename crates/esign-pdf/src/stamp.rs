@@ -374,18 +374,219 @@ struct Layout {
     w: u32,
     h: u32,
     bw: u32,
-    qr: Option<(u32, u32, u32, qrcode::QrCode)>, // x, side, module, code
-    logo: Option<(u32, u32, InkMask)>,           // x, h, mask
+    qr: Option<(u32, u32, u32, u32, qrcode::QrCode)>, // x, y, side, module, code
+    logo: Option<(u32, u32, u32, InkMask)>,            // x, y, h, mask
     text_x: f32,
+    text_top: f32, // верхняя граница текстового блока (абсолютная)
     lines: Vec<String>,
     px: PxScale,
     leading: f32,
-    inner_y: f32,
 }
 
-/// Everything is laid out in pixels (SCALE per pt). QR and logo are sized
-/// against the *configured* box height so a grown (auto-height) stamp keeps
-/// them compact; text is wrapped to the remaining width.
+/// Многострочный блок текста: перенос по словам + высота в пикселях.
+fn text_block(font: &FontRef, fs_pt: f32, lead_pt: f32, text: &str, col_w: f32) -> (Vec<String>, f32) {
+    let px = PxScale { x: fs_pt * SCALE, y: fs_pt * SCALE };
+    let mut lines = Vec::new();
+    for line in text.lines() {
+        lines.extend(wrap_line(font, px, line, col_w));
+    }
+    if lines.is_empty() {
+        lines.push(String::new());
+    }
+    let sf = font.as_scaled(px);
+    let text_h = (lines.len() as f32 - 1.0) * (lead_pt * SCALE) + sf.ascent() - sf.descent();
+    (lines, text_h)
+}
+
+/// QR-код при масштабе `f` (f = 1 → настроенный размер).
+struct ScaledQr {
+    module: u32,
+    side: u32,
+}
+
+/// Логотип при масштабе `f`.
+struct ScaledLogo {
+    lw: f32,
+    lh: f32,
+}
+
+/// Размещение рядовых элементов (QR + логотип) относительно внутренней области.
+struct Placement {
+    stacked: bool,
+    text_x: f32,
+    col_w: f32,
+    row_h: f32,
+    qr: Option<ScaledQr>,
+    logo: Option<ScaledLogo>,
+    qr_x: u32,
+    logo_x: u32,
+    logo_rel_y: f32, // в штабеле: y внутри верхнего ряда
+    qr_rel_y: f32,
+}
+
+/// Разместить QR и логотип в выбранном режиме.
+/// `stacked = true`: элементы верхним рядом по центру, текст — всю ширину.
+#[allow(clippy::too_many_arguments)]
+fn place(
+    stacked: bool,
+    inner_x: f32,
+    max_x: f32,
+    inner_w: f32,
+    cap_h: f32,
+    qr: Option<ScaledQr>,
+    logo: Option<ScaledLogo>,
+    logo_ratio: f32,
+) -> Placement {
+    const GAP: f32 = 6.0 * SCALE;
+    let min_text = 40.0 * SCALE;
+    if stacked {
+        let lw = logo.as_ref().map(|l| l.lw).unwrap_or(0.0);
+        let qw = qr.as_ref().map(|q| q.side as f32).unwrap_or(0.0);
+        let n = logo.is_some() as usize + qr.is_some() as usize;
+        let gap = if n == 2 { GAP } else { 0.0 };
+        let row_h = logo
+            .as_ref()
+            .map(|l| l.lh)
+            .unwrap_or(0.0)
+            .max(qr.as_ref().map(|q| q.side as f32).unwrap_or(0.0));
+        let total = lw + gap + qw;
+        let mut x = inner_x + ((inner_w - total).max(0.0)) / 2.0;
+        let logo_rel_y = logo.as_ref().map(|l| (row_h - l.lh) / 2.0).unwrap_or(0.0);
+        let qr_rel_y = qr.as_ref().map(|q| (row_h - q.side as f32) / 2.0).unwrap_or(0.0);
+        let logo_x = x as u32;
+        if let Some(l) = &logo {
+            x += l.lw + gap;
+        }
+        let qr_x = x as u32;
+        Placement { stacked: true, text_x: inner_x, col_w: inner_w, row_h, qr, logo, qr_x, logo_x, logo_rel_y, qr_rel_y }
+    } else {
+        let mut tx = inner_x;
+        let qr_x = tx as u32;
+        if let Some(q) = &qr {
+            tx += q.side as f32 + GAP;
+        }
+        let logo_x = tx as u32;
+        // Логотип: не шире остатка колонки; если не влезает — не рисуем.
+        let logo = logo.and_then(|l| {
+            let avail = max_x - tx - GAP - min_text;
+            if avail <= 12.0 * SCALE {
+                return None;
+            }
+            let mut lh = l.lh.min(cap_h);
+            let mut lw = lh * logo_ratio;
+            if lw > avail {
+                lh = (lh * avail / lw).max(12.0 * SCALE);
+                lw = (lh * logo_ratio).max(1.0);
+            }
+            if lw > max_x - tx - GAP {
+                return None;
+            }
+            Some(ScaledLogo { lw, lh })
+        });
+        if let Some(l) = &logo {
+            tx += l.lw + GAP;
+        }
+        Placement {
+            stacked: false,
+            text_x: tx,
+            col_w: (max_x - tx).max(8.0 * SCALE),
+            row_h: 0.0,
+            qr,
+            logo,
+            qr_x,
+            logo_x,
+            logo_rel_y: 0.0,
+            qr_rel_y: 0.0,
+        }
+    }
+}
+
+/// Результат раскладки при масштабе `f`.
+struct Work {
+    f: f32,
+    placement: Placement,
+    lines: Vec<String>,
+    text_h: f32,
+    row_extra: f32,
+    needed: f32,
+    longest_ok: bool,
+}
+
+/// Полная раскладка при масштабе `f` (f=1 → настроенный кегль) в обоих режимах.
+#[allow(clippy::too_many_arguments)]
+fn eval_layout(
+    font: &FontRef,
+    text: &str,
+    mode_stacked: bool,
+    f: f32,
+    inner_x: f32,
+    max_x: f32,
+    inner_w: f32,
+    cap_h: f32,
+    qr_raw: &Option<(qrcode::QrCode, u32, u32)>, // код, total, base_module
+    logo_base_lh: Option<f32>,
+    logo_ratio: f32,
+    cfg_fs: f32,
+    cfg_lead: f32,
+    base_longest: f32,
+) -> Work {
+    let scale = SCALE;
+    let fs = cfg_fs * f;
+    let lead = (cfg_lead * f).max(fs + 0.5);
+    let gap = 6.0 * scale;
+
+    let qr = qr_raw.as_ref().map(|(_code, total, base_module)| {
+        let cap = cap_h.max(24.0 * scale);
+        let module = ((*base_module as f32 * f).floor() as u32).max(1);
+        let side = module * *total;
+        if side as f32 > cap {
+            let m = ((cap / *total as f32).floor() as u32).max(1);
+            ScaledQr { module: m, side: m * *total }
+        } else {
+            ScaledQr { module, side }
+        }
+    });
+    let logo = logo_base_lh.map(|lh0| {
+        let lh = (lh0 * f).clamp(6.0 * scale, cap_h);
+        ScaledLogo { lw: (lh * logo_ratio).max(1.0), lh }
+    });
+
+    // Выбор режима делается снаружи через `mode_stacked`; здесь — оценка колонки.
+    let longest = base_longest * f;
+    let placement = place(mode_stacked, inner_x, max_x, inner_w, cap_h, qr, logo, logo_ratio);
+    let (lines, text_h) = text_block(font, fs, lead, text, placement.col_w);
+    let longest_ok = longest <= placement.col_w + 1.0;
+    let has_items = placement.qr.is_some() || placement.logo.is_some();
+    let row_extra = if placement.stacked && has_items {
+        placement.row_h + gap
+    } else {
+        0.0
+    };
+    let needed = (M_TOP + M_BOTTOM) * scale + 2.0 * scale + row_extra + text_h + 2.0 * scale;
+    Work { f, placement, lines, text_h, row_extra, needed, longest_ok }
+}
+
+/// Лучший из вариантов: влезающий и более заполненный — лучше.
+fn pick_better(a: Work, b: Work, target: f32) -> Work {
+    let a_ok = a.longest_ok && a.needed <= target;
+    let b_ok = b.longest_ok && b.needed <= target;
+    match (a_ok, b_ok) {
+        (true, true) => {
+            if a.needed >= b.needed { a } else { b }
+        }
+        (true, false) => a,
+        (false, true) => b,
+        (false, false) => {
+            if a.needed <= b.needed { a } else { b }
+        }
+    }
+}
+
+/// Раскладка целиком: элементы масштабируются вместе с текстом ВНУТРЬ
+/// настроенной коробки. Высота коробки увеличивается только если даже
+/// минимальный кегль не спасает (и только при `stamp_auto_height`).
+///
+/// Всё в пикселях (SCALE на пункт).
 fn compute_layout(
     font: &FontRef,
     cfg: &Config,
@@ -396,73 +597,134 @@ fn compute_layout(
 ) -> Result<Layout, String> {
     let scale = SCALE;
     let w = (width_pt * scale).round().max(1.0) as u32;
-    let bw = scale.ceil() as u32;
     let cfg_h = (height_pt * scale).round().max(1.0) as u32;
-    let inner_x = bw as f32 + M_LEFT * scale;
-    let inner_y = bw as f32 + M_TOP * scale;
-    // Высота QR/логотипа отсчитывается от *настроенной* высоты штампа, а не от
-    // уже выросшей (иначе QR растёт вместе со штампом и текст не помещается).
+    let inner_x = M_LEFT * scale + scale.ceil();
+    let inner_y = M_TOP * scale + scale.ceil();
+    let bw = scale.ceil() as u32;
+    // QR/логотип отсчитываются от *настроенной* высоты штампа.
     let cfg_inner_h =
-        ((cfg.stamp_box[3].max(8) as f32) * scale - 2.0 * bw as f32 - (M_TOP + M_BOTTOM) * scale).max(16.0);
+        ((cfg.stamp_box[3].max(8) as f32) * scale - 2.0 * scale.ceil() - (M_TOP + M_BOTTOM) * scale).max(16.0);
     let cap_h = cfg_inner_h;
     let max_x = w as f32 - bw as f32 - M_RIGHT * scale;
-    let min_text = 40.0 * scale; // не оставлять тексту меньше 40 pt
-    let mut text_x = inner_x;
+    let inner_w = max_x - inner_x;
 
-    // QR-код слева (высотой во внутренний прямоугольник настроенного штампа).
-    let mut qr = None;
-    if let Some(url) = qr_url.filter(|u| !u.is_empty()) {
-        let code = qrcode::QrCode::new(url.as_bytes()).map_err(|e| format!("QR-код: {e}"))?;
-        let n = code.width();
-        let quiet = 2usize;
-        let total = n + quiet * 2;
-        let qr_cap = cap_h
-            .min(52.0 * scale) // QR не должен занимать полштампа: 52 pt достаточно для сканера
-            .min(max_x - inner_x - min_text - 6.0 * scale)
-            .max(24.0 * scale);
-        let module = ((qr_cap / total as f32).floor() as u32).max(1);
-        let side = module * total as u32;
-        let qr_x = inner_x as u32;
-        text_x = qr_x as f32 + side as f32 + 6.0 * scale;
-        qr = Some((qr_x, side, module, code));
-    }
+    let cfg_fs = cfg.stamp_font_size.max(4) as f32;
+    let cfg_lead = cfg.stamp_leading.max(cfg.stamp_font_size).max(1) as f32;
+    const MIN_FS: f32 = 5.0;
+    let min_f = MIN_FS / cfg_fs;
+    let step = 0.5 / cfg_fs;
 
-    // Логотип правее QR-кода (или первым), высотой stamp_logo_height pt (не выше внутреннего поля).
-    let mut logo = None;
+    // --- QR: строим один раз; размер зависит от f ---
+    let qr_raw: Option<(qrcode::QrCode, u32, u32)> = qr_url
+        .filter(|u| !u.is_empty())
+        .map(|url| -> Result<(qrcode::QrCode, u32, u32), String> {
+            let code = qrcode::QrCode::new(url.as_bytes()).map_err(|e| format!("QR-код: {e}"))?;
+            let total = code.width() as u32 + 4; // quiet zone 2 модуля с каждой стороны
+            let qr_cap = cap_h
+                .min(52.0 * scale) // QR не должен занимать полштампа: 52 pt достаточно для сканера
+                .min(inner_w - 40.0 * scale - 6.0 * scale)
+                .max(24.0 * scale);
+            let module = ((qr_cap / total as f32).floor() as u32).max(1);
+            Ok((code, total, module))
+        })
+        .transpose()?;
+
+    // --- Логотип: маска один раз; высота зависит от f ---
+    let mut logo_ratio = 1.0f32;
+    let mut logo_base_lh: Option<f32> = None;
+    let mut mask_slot: Option<InkMask> = None;
     let logo_path = cfg.stamp_logo_path.trim();
     if !logo_path.is_empty() {
         let mask = load_ink_mask(Path::new(logo_path))?;
-        let avail = max_x - text_x - 6.0 * scale - min_text;
-        if avail > 12.0 * scale {
-            let mut lh = ((cfg.stamp_logo_height.max(8) as f32) * scale).min(cap_h).max(1.0);
-            let mut lw = (lh * mask.w as f32 / mask.h as f32).max(1.0);
-            if lw > avail {
-                lh = (lh * avail / lw).max(12.0 * scale);
-                lw = (lh * mask.w as f32 / mask.h as f32).max(1.0);
-            }
-            if lw <= max_x - text_x - 6.0 * scale {
-                logo = Some((text_x as u32, lh.round() as u32, mask));
-                text_x += lw + 6.0 * scale;
-            }
+        logo_ratio = mask.w as f32 / mask.h.max(1) as f32;
+        let mut lh = ((cfg.stamp_logo_height.max(8) as f32) * scale).min(cap_h).max(1.0);
+        let avail = inner_w.min(cap_h * 2.5);
+        let lw = lh * logo_ratio;
+        if lw > avail {
+            lh = (lh * avail / lw).max(8.0 * scale);
+        }
+        logo_base_lh = Some(lh);
+        mask_slot = Some(mask);
+    }
+
+    // Самая длинная лексема при f=1 (для оценки влезания в колонку).
+    let base_longest = {
+        let px = PxScale { x: cfg_fs * scale, y: cfg_fs * scale };
+        text.split_whitespace()
+            .map(|w| text_width(font, px, w))
+            .fold(0.0f32, f32::max)
+    };
+
+    let target = cfg_h as f32;
+    let eval = |f: f32, stacked: bool| {
+        eval_layout(
+            font, text, stacked, f, inner_x, max_x, inner_w, cap_h,
+            &qr_raw, logo_base_lh, logo_ratio, cfg_fs, cfg_lead, base_longest,
+        )
+    };
+
+    // Сжатие, пока влезает (или до минимального кегля).
+    let mut f = 1.0f32;
+    let mut best = pick_better(eval(f, false), eval(f, true), target);
+    loop {
+        if (best.longest_ok && best.needed <= target) || f <= min_f {
+            break;
+        }
+        f = (f - step).max(min_f);
+        best = pick_better(eval(f, false), eval(f, true), target);
+    }
+    // Дозаполнение: увеличиваем до 1.5× настроенного кегля (не крупнее 16 pt), пока влезает.
+    let f_max = 1.5f32.min(16.0 / cfg_fs);
+    let mut fu = f + step;
+    while fu <= f_max + 1e-6 {
+        let cand = pick_better(eval(fu, false), eval(fu, true), target);
+        if cand.longest_ok && cand.needed <= target {
+            best = cand;
+            fu += step;
+        } else {
+            break;
         }
     }
 
-    let fs = cfg.stamp_font_size.max(4) as f32 * scale;
-    let leading = cfg.stamp_leading.max(cfg.stamp_font_size).max(1) as f32 * scale;
-    let px = PxScale { x: fs, y: fs };
-    let mut lines = Vec::new();
-    for line in text.lines() {
-        lines.extend(wrap_line(font, px, line, max_x - text_x));
+    // --- Итоговая высота ---
+    let needed = best.needed;
+    let h = if cfg.stamp_auto_height { cfg_h.max(needed.round() as u32) } else { cfg_h };
+    let inner_h = h as f32 - 2.0 * bw as f32 - (M_TOP + M_BOTTOM) * scale;
+    let p = &best.placement;
+    let (text_top, block_top) = if p.stacked {
+        let block = best.row_extra + best.text_h;
+        let pad = ((inner_h - block).max(0.0)) / 2.0;
+        (inner_y + pad + best.row_extra, inner_y + pad)
+    } else {
+        let pad = ((inner_h - best.text_h.max(0.0)).max(0.0)) / 2.0;
+        (inner_y + pad, inner_y + pad)
+    };
+
+    // --- Позиции элементов (абсолютные Y) ---
+    let mut qr = None;
+    if let Some(q) = &p.qr {
+        let (module, side) = (q.module, q.side);
+        let y = if p.stacked {
+            block_top + p.qr_rel_y
+        } else {
+            inner_y + ((inner_h - side as f32).max(0.0)) / 2.0
+        };
+        qr = Some((p.qr_x, y as u32, side, module, qr_raw.map(|q| q.0).expect("qr exists")));
     }
-    if lines.is_empty() {
-        lines.push(String::new());
+    let mut logo = None;
+    if let (Some(l), Some(mask)) = (&p.logo, mask_slot) {
+        let lh = l.lh;
+        let y = if p.stacked {
+            block_top + p.logo_rel_y
+        } else {
+            inner_y + ((inner_h - lh).max(0.0)) / 2.0
+        };
+        logo = Some((p.logo_x, y as u32, lh.round() as u32, mask));
     }
 
-    // Высота: настроенная либо (при stamp_auto_height) столько, чтобы текст поместился.
-    let sf = font.as_scaled(px);
-    let text_h = (lines.len() as f32 - 1.0) * leading + sf.ascent() - sf.descent();
-    let needed = (M_TOP + M_BOTTOM) * scale + 2.0 * bw as f32 + text_h + 2.0 * scale;
-    let h = if cfg.stamp_auto_height { cfg_h.max(needed.round() as u32) } else { cfg_h };
+    let fs = cfg_fs * best.f;
+    let px = PxScale { x: fs * scale, y: fs * scale };
+    let leading = (cfg_lead * best.f).max(fs + 0.5) * scale;
 
     Ok(Layout {
         w,
@@ -470,11 +732,11 @@ fn compute_layout(
         bw,
         qr,
         logo,
-        text_x,
-        lines,
+        text_x: p.text_x,
+        text_top,
+        lines: best.lines,
         px,
         leading,
-        inner_y,
     })
 }
 
@@ -490,10 +752,8 @@ fn draw(layout: &Layout, cfg: &Config) -> Vec<u8> {
     fill_rect(&mut canvas, w, h, 0, bw, bw, h - 2 * bw, color);
     fill_rect(&mut canvas, w, h, w - bw, bw, bw, h - 2 * bw, color);
 
-    let inner_h = h as f32 - 2.0 * bw as f32 - (M_TOP + M_BOTTOM) * SCALE;
-
-    if let Some((qx, side, module, code)) = &layout.qr {
-        let qy = (layout.inner_y + ((inner_h - *side as f32).max(0.0) / 2.0)) as u32;
+    if let Some((qx, qy, _side, module, code)) = &layout.qr {
+        let qy = *qy;
         let n = code.width();
         let quiet = 2usize;
         for (i, c) in code.to_colors().iter().enumerate() {
@@ -514,9 +774,8 @@ fn draw(layout: &Layout, cfg: &Config) -> Vec<u8> {
         }
     }
 
-    if let Some((lx, lh, mask)) = &layout.logo {
-        let ly = (layout.inner_y + ((inner_h - *lh as f32).max(0.0) / 2.0)) as i32;
-        draw_mask(&mut canvas, w, h, mask, *lx as i32, ly, *lh, color);
+    if let Some((lx, ly, lh, mask)) = &layout.logo {
+        draw_mask(&mut canvas, w, h, mask, *lx as i32, *ly as i32, *lh, color);
     }
     canvas
 }
@@ -612,9 +871,8 @@ pub fn render_stamp(
     let ascent = sf.ascent();
     let descent = sf.descent();
     let max_x = layout.w as f32 - layout.bw as f32 - M_RIGHT * SCALE;
-    let inner_h = layout.h as f32 - 2.0 * layout.bw as f32 - (M_TOP + M_BOTTOM) * SCALE;
-    let text_h = (layout.lines.len() as f32 - 1.0) * layout.leading + ascent - descent;
-    let mut baseline = layout.inner_y + ((inner_h - text_h).max(0.0) / 2.0) + ascent;
+    let _ = descent;
+    let mut baseline = layout.text_top + ascent;
     for line in &layout.lines {
         if baseline - ascent > layout.h as f32 {
             break;

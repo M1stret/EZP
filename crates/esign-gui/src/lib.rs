@@ -589,11 +589,6 @@ async fn verify_file(path: String, sig_path: String, state: State<'_, AppState>)
         .map_err(err)
 }
 
-#[tauri::command]
-fn scan_pdf(path: String) -> Result<Vec<String>, String> {
-    esign_pdf::scan_pdf_active(std::path::Path::new(&path)).map_err(err)
-}
-
 // --------------------------------------------------------------------------
 // Штамп: предпросмотр, страница, сертификат для доверия
 // --------------------------------------------------------------------------
@@ -1070,7 +1065,6 @@ pub fn run() {
             token_inventory,
             verify_pdf,
             verify_file,
-            scan_pdf,
             journal,
             journal_chain,
             export_csv,

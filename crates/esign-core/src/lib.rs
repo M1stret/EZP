@@ -20,14 +20,10 @@ pub mod secret;
 pub mod trust;
 pub mod update;
 
-pub use audit::{Audit, AuditRow};
-pub use certgen::{CertInfo, generate_certificate};
-pub use cms::{sign_detached, sign_detached_external, verify_detached, DetachedVerifyResult};
-pub use config::{Config, data_dir, ensure_data_dir};
+// Экспонируем в корень только то, что реально используется извне как
+// `esign_core::Name`; остальное доступно через модули (`esign_core::audit::…`).
+pub use config::Config;
 pub use secret::SecretHolder;
-pub use trust::{fingerprint_of_der, load_revoked, trusted_certificates, TrustedCert};
-pub use pkcs11::{inventory, TokenInventory, TokenKeyKind, TokenSession, TokenSpec, PIN_ENV};
-pub use update::{UpdateInfo, check_for_update};
 
 use thiserror::Error;
 

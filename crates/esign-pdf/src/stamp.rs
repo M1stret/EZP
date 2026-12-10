@@ -318,15 +318,6 @@ fn decode_png(path: &Path) -> Result<(usize, usize, usize, Vec<u8>), String> {
     Ok((info.width as usize, info.height as usize, ch, buf))
 }
 
-/// Проверить, что файл — читаемый PNG разумного размера (для диалога выбора).
-pub fn validate_logo(path: &str) -> Result<(u32, u32), String> {
-    let (w, h, _, _) = decode_png(Path::new(path))?;
-    if w > 8192 || h > 8192 {
-        return Err("логотип слишком большой (больше 8192 px по стороне)".into());
-    }
-    Ok((w as u32, h as u32))
-}
-
 fn sample_bilinear(m: &InkMask, fx: f32, fy: f32) -> f32 {
     let x0 = fx.floor().clamp(0.0, (m.w - 1) as f32);
     let y0 = fy.floor().clamp(0.0, (m.h - 1) as f32);

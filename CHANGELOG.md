@@ -2,6 +2,15 @@
 
 ## Невыпущено (после v0.4.0)
 
+* **Чистка проекта**: удалены неиспользуемые зависимости (`esign-core`: `base64`;
+  `esign-pdf`: `sha2`, `hex`), мёртвый код (`Config::stamp_rgb`,
+  `esign-pdf::stamp::validate_logo`, команда GUI `scan_pdf`, не экспортирующийся
+  корневой API — теперь только `Config`/`SecretHolder`, остальное через модули),
+  устаревший `docs/MIGRATION_PLAN.md` (миграция завершена в v0.4.0), цель MSI
+  из `tauri.conf.json` (CI собирает только NSIS; WiX не используется).
+  `config.example.json` — вымышленные данные вместо реальных.
+  Инсталлятор: оформление NSIS отложено (не соответствует ожидаемому виду).
+
 * **Портативная версия Windows (x64)**: если рядом с `ESign.exe`/`esign.exe`
   лежит маркер `portable.txt`, каталог данных — `<папка программы>/data\`
   (config.json, cert.pfx, audit.db, trust\), а не `%APPDATA%\ESign`;

@@ -266,21 +266,6 @@ impl Config {
         std::fs::write(Self::config_path(), text + "\n")?;
         Ok(())
     }
-
-    /// Проверка формата цвета `#RRGGBB` (как `common.hex_rgb`).
-    pub fn stamp_rgb(&self) -> Result<(f64, f64, f64)> {
-        let s = self.stamp_color.trim().trim_start_matches('#');
-        if s.len() != 6 || !s.chars().all(|c| c.is_ascii_hexdigit()) {
-            return Err(CoreError::Config(format!(
-                "цвет должен быть #RRGGBB, а не {:?}",
-                self.stamp_color
-            )));
-        }
-        let r = u8::from_str_radix(&s[0..2], 16).unwrap_or(0) as f64 / 255.0;
-        let g = u8::from_str_radix(&s[2..4], 16).unwrap_or(0) as f64 / 255.0;
-        let b = u8::from_str_radix(&s[4..6], 16).unwrap_or(0) as f64 / 255.0;
-        Ok((r, g, b))
-    }
 }
 
 /// Портативная сборка: если рядом с исполняемым файлом лежит маркер

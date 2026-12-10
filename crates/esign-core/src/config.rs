@@ -283,12 +283,31 @@ impl Config {
     }
 }
 
+/// Портативная сборка: если рядом с исполняемым файлом лежит маркер
+/// `portable.txt` — данные хранятся в подпапке `data` рядом с программой
+/// (флешка/папка без установки). `ESIGN_DATA_DIR` всегда в приоритете.
+#[doc(hidden)]
+pub fn portable_data_dir_from(exe: &std::path::Path) -> Option<PathBuf> {
+    let dir = exe.parent()?;
+    if dir.join("portable.txt").is_file() {
+        Some(dir.join("data"))
+    } else {
+        None
+    }
+}
+
 /// Каталог данных профиля пользователя.
-/// Переопределяется переменной окружения `ESIGN_DATA_DIR` (портативный режим, тесты).
+/// Приоритет: `ESIGN_DATA_DIR` → `portable.txt` рядом с exe → платформенный дефолт.
+/// Дефолт переопределяется переменной окружения `ESIGN_DATA_DIR` (тесты, портативный режим).
 pub fn data_dir() -> PathBuf {
     if let Some(d) = std::env::var_os("ESIGN_DATA_DIR") {
         if !d.is_empty() {
             return PathBuf::from(d);
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(p) = portable_data_dir_from(&exe) {
+            return p;
         }
     }
     if let Some(appdata) = std::env::var_os("APPDATA") {
@@ -348,4 +367,25 @@ pub fn fp_grouped(fp_hex: &str) -> String {
         .map(|c| String::from_utf8_lossy(c).into_owned())
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn portable_marker_redirects_data_dir() {
+        let base = std::env::temp_dir().join(format!("esign-portable-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let exe = base.join("ESign.exe");
+        std::fs::write(&exe, b"fake exe").unwrap();
+
+        // без маркера — None; с маркером — <exe-dir>/data
+        assert_eq!(portable_data_dir_from(&exe), None);
+        std::fs::write(base.join("portable.txt"), "портативный режим").unwrap();
+        assert_eq!(portable_data_dir_from(&exe), Some(base.join("data")));
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }

@@ -2,6 +2,20 @@
 
 ## Невыпущено (после v0.4.0)
 
+* **Портативная версия Windows (x64)**: если рядом с `ESign.exe`/`esign.exe`
+  лежит маркер `portable.txt`, каталог данных — `<папка программы>/data\`
+  (config.json, cert.pfx, audit.db, trust\), а не `%APPDATA%\ESign`;
+  `ESIGN_DATA_DIR` по-прежнему имеет высший приоритет. CI собирает
+  `ESign-portable-windows-x64.zip` (GUI + CLI + маркер + инструкция
+  `README_PORTABLE.txt`) и выкладывает в artifacts всегда и в Release +
+  `checksums.txt` (+ code-sign при тегах) — как и остальные файлы.
+* **Установщик NSIS в стиле программы** (GNOME/Adwaita): свои иконки
+  (`installerIcon`/`uninstallerIcon`), картинки шапки (150×57) и боковой
+  панели (164×314) в цветах программы (фон `#f6f5f4`, акцент `#3584e4`),
+  через `installerHooks` — `MUI_HEADERIMAGE_RIGHT` и `MUI_BGCOLOR`.
+  Остальные цвета/шрифт/кнопки задаёт тема Windows — NSIS большего не умеет
+  (настоящий libadwaita-установщик на Windows невозможен в принципе).
+
 * **GUI: подпись токеном (PKCS#11)** — раздел «Настройки → Токен (PKCS#11)»:
   переключатель режима, модуль, метка `CKA_LABEL`, слот, необязательный
   сертификат (PEM/DER), кнопка «Проверить модуль» (слоты, сертификаты; с

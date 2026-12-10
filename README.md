@@ -30,8 +30,9 @@ tests/interop/  проверка совместимости с Python-верси
 |---|---|
 | `ESign-setup-windows-x64.exe` | установщик графического приложения — для большинства пользователей |
 | `ESign-windows-x64.exe` | то же приложение одним файлом, без установки (нужен WebView2: в Windows 11 уже есть) |
+| `ESign-portable-windows-x64.zip` | портативная версия: распаковал куда угодно (хоть на флешку) и работай — всё, включая ключ и журнал, лежит в подпапке `data\` рядом с программой; внутри GUI и CLI |
 | `esign-cli-windows-x64.exe` | консольная утилита `esign` для командной строки и скриптов |
-| `checksums.txt` | SHA-256 всех трёх файлов (проверка целостности скачанного) |
+| `checksums.txt` | SHA-256 всех файлов (проверка целостности скачанного) |
 
 **Проверка целостности релиза** (рекомендуется):
 
@@ -50,7 +51,7 @@ sha256sum -c checksums.txt
 Что с этим можно сделать и почему так происходит — [docs/SMARTSCREEN.md](docs/SMARTSCREEN.md).
 
 Самые свежие сборки из ветки `main` — вкладка **Actions** → последний успешный запуск *Build Windows .exe* → **Artifacts**
-(`esign-cli-windows-x64`, `ESign-windows-x64`). Новый Release создаётся автоматически при публикации тега вида `v*`:
+(`esign-cli-windows-x64`, `ESign-windows-x64`, `ESign-portable-windows-x64`). Новый Release создаётся автоматически при публикации тега вида `v*`:
 `git tag v0.1.1 && git push origin v0.1.1`.
 
 ## Быстрый старт (Windows)

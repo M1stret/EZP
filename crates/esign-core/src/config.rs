@@ -75,7 +75,7 @@ pub struct Config {
     pub allow_active_content: bool,
     #[serde(default)]
     pub font_path: String,
-    #[serde(default = "default_stamp_box")]
+    #[serde(default = "default_stamp_box", deserialize_with = "de_stamp_box")]
     pub stamp_box: [i64; 4],
     #[serde(default = "default_stamp_header")]
     pub stamp_header: String,
@@ -145,6 +145,22 @@ fn default_output_dir() -> String {
 fn default_true() -> bool {
     true
 }
+/// Мягкая десериализация `stamp_box`: принимает целые и дробные числа
+/// (`28` или `28.7`) и округляет до целых — иначе serde падает
+/// «invalid type: floating point, expected i64» и настройки не сохраняются.
+fn de_stamp_box<'de, D>(deserializer: D) -> std::result::Result<[i64; 4], D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let v = Vec::<f64>::deserialize(deserializer)?;
+    if v.len() != 4 || v.iter().any(|x| !x.is_finite()) {
+        return Err(serde::de::Error::custom(
+            "stamp_box: ожидается массив из 4 конечных чисел",
+        ));
+    }
+    Ok([v[0].round() as i64, v[1].round() as i64, v[2].round() as i64, v[3].round() as i64])
+}
+
 fn default_stamp_box() -> [i64; 4] {
     [40, 56, 244, 140]
 }
@@ -357,6 +373,17 @@ pub fn fp_grouped(fp_hex: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stamp_box_floats_are_rounded_instead_of_failing() {
+        // Регрессия: GUI отправлял дробные pt (28.7) → «invalid type: floating point '28.7', expected i64»,
+        // настройки (включая логотип и позицию штампа) не сохранялись вовсе.
+        let cfg: Config = serde_json::from_str(r#"{"common_name":"T","organization":"O","stamp_box":[40.4, 56.6, 244.0, 140.2]}"#).unwrap();
+        assert_eq!(cfg.stamp_box, [40, 57, 244, 140]);
+        let cfg: Config = serde_json::from_str(r#"{"common_name":"T","organization":"O","stamp_box":[40, 56, 244, 140]}"#).unwrap();
+        assert_eq!(cfg.stamp_box, [40, 56, 244, 140]);
+        assert!(serde_json::from_str::<Config>(r#"{"common_name":"T","organization":"O","stamp_box":[1, 2, 3]}"#).is_err());
+    }
 
     #[test]
     fn portable_marker_redirects_data_dir() {

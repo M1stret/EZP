@@ -859,7 +859,7 @@ function readSettings() {
   $('settingsForm').querySelectorAll('[name]').forEach((el) => {
     const n = el.name;
     if (n === 'stamp_color_pick') return;
-    if (n.startsWith('stamp_box_')) { c.stamp_box[Number(n.slice(-1))] = Number(el.value); return; }
+    if (n.startsWith('stamp_box_')) { c.stamp_box[Number(n.slice(-1))] = Math.round(Number(el.value) || 0); return; }
     if (n === 'stamp_page') { c.stamp_page = Number(el.value); return; }
     if (n === 'key_size') { c.key_size = Number(el.value); return; }
     if (n.startsWith('token_')) {
@@ -873,6 +873,12 @@ function readSettings() {
     else if (el.type === 'number') c[n] = Number(el.value);
     else c[n] = el.value;
   });
+  // Целочисленные поля Rust (u32/i64/i32) — округляем, иначе serde падает
+  // «invalid type: floating point …, expected i64/u32» и настройки не сохраняются.
+  for (const k of ['key_size', 'valid_days', 'stamp_font_size', 'stamp_leading', 'stamp_logo_height', 'stamp_page']) {
+    const v = Number(c[k]);
+    if (Number.isFinite(v)) c[k] = Math.round(v);
+  }
   return c;
 }
 function setupSettings() {
@@ -984,7 +990,7 @@ const place = { pdfPath: null, info: null, box: [40, 56, 244, 140], img: null, i
 async function openPlaceModal() {
   place.pdfPath = state.signPath || state.verifyPath || null;
   const f = $('settingsForm');
-  place.box = [0, 1, 2, 3].map((i) => Number(f['stamp_box_' + i].value) || 0);
+  place.box = [0, 1, 2, 3].map((i) => Math.round(Number(f['stamp_box_' + i].value) || 0));
   if (!(place.box[2] > 0)) place.box[2] = 244;
   if (!(place.box[3] > 0)) place.box[3] = 140;
   place.drag = null;
@@ -1130,7 +1136,7 @@ function setupPlaceModal() {
   $('placeApply').onclick = async () => {
     placeClamp();
     const f = $('settingsForm');
-    for (let i = 0; i < 4; i++) f['stamp_box_' + i].value = Math.round(place.box[i] * 10) / 10;
+    for (let i = 0; i < 4; i++) f['stamp_box_' + i].value = String(Math.round(place.box[i]));
     $('placeModal').classList.add('hidden');
     if (await saveSettings()) drawStampPreview();
   };

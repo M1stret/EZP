@@ -768,6 +768,35 @@ fn export_csv(path: String) -> Result<String, String> {
     Ok(path)
 }
 
+/// Удалить все записи журнала (кнопка «Очистить» в журнале). Возвращает число удалённых.
+#[tauri::command]
+fn journal_clear() -> Result<u64, String> {
+    let audit = Audit::open().map_err(err)?;
+    audit.clear().map_err(err)
+}
+
+/// Байты PDF в base64 — растеризация страницы в редакторе расположения штампа
+/// (pdf.js в webview, без выхода в сеть). Только .pdf, не больше 48 МБ.
+#[tauri::command]
+fn read_pdf_bytes(path: String) -> Result<String, String> {
+    const MAX_BYTES: u64 = 48 * 1024 * 1024;
+    let p = std::path::PathBuf::from(&path);
+    let is_pdf = p
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.eq_ignore_ascii_case("pdf"))
+        .unwrap_or(false);
+    if !is_pdf {
+        return Err("ожидается PDF-файл".to_string());
+    }
+    let meta = std::fs::metadata(&p).map_err(err)?;
+    if meta.len() > MAX_BYTES {
+        return Err(format!("PDF больше {} МБ — предпросмотр недоступен", MAX_BYTES / 1024 / 1024));
+    }
+    let bytes = std::fs::read(&p).map_err(err)?;
+    Ok(base64::engine::general_purpose::STANDARD.encode(bytes))
+}
+
 // --------------------------------------------------------------------------
 // Разное
 // --------------------------------------------------------------------------
@@ -1068,6 +1097,8 @@ pub fn run() {
             journal,
             journal_chain,
             export_csv,
+            journal_clear,
+            read_pdf_bytes,
             app_info,
             open_folder,
             file_meta,

@@ -8,7 +8,7 @@ publish = false
 
 # Отдельный workspace: GUI собирается отдельно (Windows + WebView2),
 #   cd crates/esign-gui && cargo build          # dev-сборка
-#   cargo tauri build                            # .exe + установщик
+#   cargo tauri build                            # только .exe (установщика нет)
 # чтобы основная сборка в Linux не требовала webkit2gtk.
 [workspace]
 

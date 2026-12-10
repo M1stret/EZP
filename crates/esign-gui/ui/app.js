@@ -678,6 +678,14 @@ async function refreshJournal() {
 }
 function setupJournal() {
   $('btnRefreshJournal').onclick = refreshJournal;
+  $('btnJournalClear').onclick = async () => {
+    if (!window.confirm('Удалить ВСЕ записи журнала без возможности восстановления?\n\nХэш-цепочка начнётся заново. Экспортируйте CSV, если журнал нужен.')) return;
+    try {
+      const n = await invoke('journal_clear');
+      toast(n > 0 ? `Журнал очищен (удалено записей: ${n})` : 'Журнал и так пуст');
+      refreshJournal();
+    } catch (e) { toast(String(e.message || e), 'err', 7000); }
+  };
   $('btnExportCsv').onclick = async () => {
     const p = await pickSave('audit_export.csv', [{ name: 'CSV', extensions: ['csv'] }], 'Экспорт журнала');
     if (!p) return;
@@ -853,6 +861,7 @@ function readSettings() {
     if (n === 'stamp_color_pick') return;
     if (n.startsWith('stamp_box_')) { c.stamp_box[Number(n.slice(-1))] = Number(el.value); return; }
     if (n === 'stamp_page') { c.stamp_page = Number(el.value); return; }
+    if (n === 'key_size') { c.key_size = Number(el.value); return; }
     if (n.startsWith('token_')) {
       const t = (c.token = { enabled: false, module: '', key_label: '', slot: '', cert_path: '', ...(state.cfg && state.cfg.token ? state.cfg.token : {}) });
       if (n === 'token_enabled') { t.enabled = el.checked; return; }
@@ -970,7 +979,7 @@ function checkLogo(p) {
 // ---------------------------------------------------------------------------
 // Визуальный редактор расположения штампа
 // ---------------------------------------------------------------------------
-const place = { pdfPath: null, info: null, box: [40, 56, 244, 140], img: null, imgAspect: 140 / 244, drag: null };
+const place = { pdfPath: null, info: null, box: [40, 56, 244, 140], img: null, imgAspect: 140 / 244, drag: null, pageCanvas: null, pageSeq: 0 };
 
 async function openPlaceModal() {
   place.pdfPath = state.signPath || state.verifyPath || null;
@@ -1009,8 +1018,36 @@ async function refreshPlaceInfo(page) {
     $('placePdfName').textContent = 'A4 · PDF не выбран';
     sel.disabled = true; sel.innerHTML = '<option value="1">1 / 1</option>'; sel.value = '1';
   }
-  await loadStampImage();
+  await Promise.all([renderPdfPage(place.info.page), loadStampImage()]);
   drawPlaceCanvas();
+}
+
+// Растеризация реальной страницы PDF в оффскрин-канвас (pdf.js, только локально).
+// При любой ошибке фон остаётся белым — предпросмотр не должен ломаться.
+async function renderPdfPage(pageNum) {
+  place.pageCanvas = null;
+  const seq = ++place.pageSeq;
+  if (!place.pdfPath || typeof pdfjsLib === 'undefined') return;
+  try {
+    if (!pdfjsLib.GlobalWorkerOptions.workerSrc) pdfjsLib.GlobalWorkerOptions.workerSrc = 'vendor/pdf.worker.min.js';
+    const b64 = await invoke('read_pdf_bytes', { path: place.pdfPath });
+    if (seq !== place.pageSeq) return;
+    const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+    const doc = await pdfjsLib.getDocument({ data: bytes, useSystemFonts: true, isEvalSupported: false }).promise;
+    if (seq !== place.pageSeq) return;
+    const page = await doc.getPage(pageNum);
+    const unit = page.getViewport({ scale: 1 });
+    const scale = Math.min(2.5, 1500 / unit.width, 1800 / unit.height);
+    const viewport = page.getViewport({ scale });
+    const cv = document.createElement('canvas');
+    cv.width = Math.max(1, Math.floor(viewport.width));
+    cv.height = Math.max(1, Math.floor(viewport.height));
+    await page.render({ canvasContext: cv.getContext('2d'), viewport }).promise;
+    if (seq !== place.pageSeq) return;
+    place.pageCanvas = cv;
+  } catch (e) {
+    toast('Страница PDF не отрисована (показывается белый фон): ' + String((e && e.message) || e), 'warn', 8000);
+  }
 }
 
 async function loadStampImage() {
@@ -1042,6 +1079,7 @@ function drawPlaceCanvas() {
   ctx.fillStyle = '#e9eaee'; ctx.fillRect(0, 0, cw, ch);
   ctx.save(); ctx.shadowColor = 'rgba(0,0,0,.25)'; ctx.shadowBlur = 14; ctx.shadowOffsetY = 3;
   ctx.fillStyle = '#ffffff'; ctx.fillRect(ox, oy, w, h); ctx.restore();
+  if (place.pageCanvas) { try { ctx.drawImage(place.pageCanvas, ox, oy, w, h); } catch { /* битый растр — остаётся белая страница */ } }
   ctx.strokeStyle = 'rgba(0,0,0,.12)'; ctx.lineWidth = 1; ctx.strokeRect(ox + .5, oy + .5, w - 1, h - 1);
 
   const bw = place.box[2];

@@ -27,8 +27,7 @@
   "bundle": {
     "active": true,
     "targets": [
-      "nsis",
-      "msi"
+      "nsis"
     ],
     "shortDescription": "Личная электронная подпись документов (PDF, любые файлы)",
     "longDescription": "EZP: подпись PDF с штампом и QR-кодом, PAdES (TSA/LTV), отсоединённые подписи, журнал с хеш-цепочкой.",

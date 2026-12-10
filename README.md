@@ -10,7 +10,7 @@ crates/
   esign-pdf/    подпись и проверка PDF (PAdES B-B … B-LTA, TSA, LTV), сканер активного содержимого, штамп с кириллицей и QR
   esign-cli/    консольная утилита `esign` — те же команды и коды возврата, что у Python-скриптов
   esign-gui/    графическое приложение (Tauri 2, HTML/CSS/JS без сборщиков) — Windows .exe
-docs/          план миграции (MIGRATION_PLAN.md) и процедура ключа (KEY_LIFECYCLE.md)
+docs/          процедура ключа (KEY_LIFECYCLE.md), доверия (TRUST.md), PKCS#11 и SmartScreen
 tests/interop/  проверка совместимости с Python-версией (pyHanko ↔ Rust)
 ```
 

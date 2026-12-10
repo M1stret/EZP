@@ -16,7 +16,6 @@ pub mod stamp;
 pub mod verify;
 
 pub use report::write_text_pdf;
-pub use scan::scan_pdf_active;
 pub use sign::{count_signatures, page_info, sign_one, sign_one_external, SignResult};
 pub use verify::{check_pdf, PdfCheckResult, SignatureInfo};
 

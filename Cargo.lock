@@ -884,7 +884,6 @@ dependencies = [
 name = "esign-core"
 version = "0.4.0"
 dependencies = [
- "base64 0.22.1",
  "chrono",
  "cms",
  "const-oid",
@@ -926,13 +925,11 @@ dependencies = [
  "cms",
  "der",
  "esign-core",
- "hex",
  "lopdf",
  "pdf_signer",
  "png",
  "qrcode",
  "serde",
- "sha2",
  "thiserror 2.0.21",
  "x509-cert",
 ]

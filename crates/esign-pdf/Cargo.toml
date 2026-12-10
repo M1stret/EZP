@@ -15,8 +15,6 @@ qrcode = { version = "0.14", default-features = false }
 ab_glyph = "0.2"
 png = "0.18"
 chrono.workspace = true
-sha2.workspace = true
-hex.workspace = true
 cms = "0.2"
 der = "0.7"
 x509-cert = { version = "0.2", features = ["std"] }

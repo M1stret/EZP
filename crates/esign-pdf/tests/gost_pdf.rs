@@ -32,11 +32,10 @@ fn sign_and_verify_pdf_with_gost_key() {
     let (_lock, dir) = data_dir("sign");
 
     // 1. Ключ и самоподписанный сертификат — ровно как их пишет CLI.
-    let identity = esign_core::gost::generate_identity(&esign_core::gost::SelfSignedParams {
-        common_name: "Тест ГОСТ PDF".to_string(),
-        days: 30,
-        serial: None,
-    })
+    let identity = esign_core::gost::generate_identity(&esign_core::gost::SelfSignedParams::new(
+        "Тест ГОСТ PDF",
+        30,
+    ))
     .expect("ГОСТ-идентичность");
     let (key_path, cert_path) =
         esign_core::gost::save_identity(&dir.join("cert"), &identity).expect("файлы ключа");
@@ -88,11 +87,10 @@ fn sign_and_verify_pdf_with_gost_key() {
 fn tampered_gost_pdf_is_reported_broken() {
     let (_lock, dir) = data_dir("tamper");
 
-    let identity = esign_core::gost::generate_identity(&esign_core::gost::SelfSignedParams {
-        common_name: "Тест порчи".to_string(),
-        days: 30,
-        serial: None,
-    })
+    let identity = esign_core::gost::generate_identity(&esign_core::gost::SelfSignedParams::new(
+        "Тест порчи",
+        30,
+    ))
     .expect("ГОСТ-идентичность");
     esign_core::gost::save_identity(&dir.join("cert"), &identity).expect("файлы ключа");
 

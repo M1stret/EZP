@@ -42,7 +42,11 @@ struct Cli {
 #[derive(Subcommand)]
 enum Commands {
     /// Создать ключ и сертификат (старый архивируется)
-    Generate,
+    Generate {
+        /// Алгоритм ключа: rsa (как раньше) или gost2012-256 (ГОСТ Р 34.10-2012-256 + Стрибог-256, УНЭП)
+        #[arg(long, default_value = "rsa")]
+        algo: String,
+    },
     /// Подписать PDF
     Sign {
         input: PathBuf,
@@ -52,6 +56,9 @@ enum Commands {
         invisible: bool,
         #[arg(long)]
         allow_active: bool,
+        /// Алгоритм ключа: auto (как раньше: PKCS#12/токен) или gost2012-256
+        #[arg(long, default_value = "auto")]
+        algo: String,
         #[command(flatten)]
         token: TokenArgs,
     },
@@ -178,9 +185,9 @@ fn run(cmd: Commands) -> Result<u8, u8> {
     })?;
 
     match cmd {
-        Commands::Generate => cmd_generate(&cfg),
-        Commands::Sign { input, output, invisible, allow_active, token } => {
-            cmd_sign(&cfg, &input, &output, invisible, allow_active, &token)
+        Commands::Generate { algo } => cmd_generate(&cfg, &algo),
+        Commands::Sign { input, output, invisible, allow_active, algo, token } => {
+            cmd_sign(&cfg, &input, &output, invisible, allow_active, &algo, &token)
         }
         Commands::Batch { folder, invisible, allow_active, token } => {
             cmd_batch(&cfg, &folder, invisible, allow_active, &token)
@@ -616,7 +623,14 @@ fn token_session(args: &TokenArgs, purpose: &str) -> Result<Option<esign_core::p
     Ok(Some(session))
 }
 
-fn cmd_generate(cfg: &Config) -> Result<u8, u8> {
+fn cmd_generate(cfg: &Config, algo: &str) -> Result<u8, u8> {
+    if algo.eq_ignore_ascii_case("gost2012-256") {
+        return cmd_generate_gost(cfg);
+    }
+    if !algo.eq_ignore_ascii_case("rsa") {
+        eprintln!("ОШИБКА: неизвестный алгоритм «{algo}». Доступно: rsa, gost2012-256");
+        return Err(2);
+    }
     println!("Пароль задаётся один раз при создании ключа и НЕ сохраняется в файлах.");
     let pw = key_password("создание ключа")?;
     if let Some(ref p) = pw {
@@ -645,18 +659,89 @@ fn cmd_generate(cfg: &Config) -> Result<u8, u8> {
     Ok(0)
 }
 
-fn cmd_sign(cfg: &Config, input: &Path, output: &str, invisible: bool, allow_active: bool, token: &TokenArgs) -> Result<u8, u8> {
+/// Генерация ключа и самоподписанного сертификата по ГОСТ Р 34.10-2012-256.
+///
+/// Пароль не запрашивается: ключ УНЭП-класса хранится в файле `gost_key.der`
+/// (PKCS#8) и защищается правами доступа каталога, а не паролем. Это осознанное
+/// ограничение УНЭП; для УКЭП нужен сертифицированный носитель (PKCS#11).
+fn cmd_generate_gost(cfg: &Config) -> Result<u8, u8> {
+    use esign_core::gost::{self, SelfSignedParams};
+
+    let params = SelfSignedParams {
+        common_name: cfg.common_name.clone(),
+        days: cfg.valid_days as i64,
+        serial: None,
+    };
+
+    let identity = gost::generate_identity(&params).map_err(|e| {
+        eprintln!("ОШИБКА: {e}");
+        1u8
+    })?;
+
+    let dir = cfg.cert_dir();
+    let (key_path, cert_path) = gost::save_identity(&dir, &identity).map_err(|e| {
+        eprintln!("ОШИБКА: {e}");
+        1u8
+    })?;
+
+    let self_ok = gost::verify_self_signed(&identity.cert_der).map_err(|e| {
+        eprintln!("ОШИБКА: {e}");
+        1u8
+    })?;
+    if !self_ok {
+        eprintln!("ОШИБКА: самоподпись сертификата не сходится");
+        return Err(1);
+    }
+
+    println!("\n=== Готово (ГОСТ Р 34.10-2012-256, УНЭП) ===");
+    println!("Ключ (PKCS#8)  : {}", key_path.display());
+    println!("Сертификат     : {}", cert_path.display());
+    println!("Корень доверия : {}", dir.join("cert.pem").display());
+    println!("Владелец (CN)  : {}", cfg.common_name);
+    println!("Срок действия  : {} дней", cfg.valid_days);
+    println!("Хэш            : Стрибог-256 (1.2.643.7.1.1.2.2)");
+    println!("Подпись        : 1.2.643.7.1.1.3.2 (параметры опущены, RFC 9215)");
+    println!("\n! Это УНЭП-класс (программный ключ), не УКЭП.");
+    println!("! gost_key.der — ваша подпись, никому не передавайте.");
+    Ok(0)
+}
+
+fn cmd_sign(
+    cfg: &Config,
+    input: &Path,
+    output: &str,
+    invisible: bool,
+    allow_active: bool,
+    algo: &str,
+    token: &TokenArgs,
+) -> Result<u8, u8> {
     let dst = if output.is_empty() {
         input.with_file_name(format!("{}_signed.pdf", input.file_stem().unwrap_or_default().to_string_lossy()))
     } else {
         PathBuf::from(output)
     };
-    let token_session = token_session(token, "подписание")?;
-    let result = match &token_session {
-        Some(session) => esign_pdf::sign_one_external(input, &dst, cfg, session, invisible, allow_active),
-        None => {
-            let pw = key_password("подписание")?;
-            esign_pdf::sign_one(input, &dst, cfg, pw.as_deref(), invisible, allow_active)
+    let result = if algo.eq_ignore_ascii_case("gost2012-256") {
+        // ГОСТ-ключ лежит в cert_dir (gost_key.der/gost_cert.der), пароль не нужен.
+        // С токеном ГОСТ пока не поддерживается: УНЭП-класс подписывает программно.
+        if token.spec().ok().flatten().is_some() {
+            eprintln!("ОШИБКА: --algo gost2012-256 с токеном (--token) пока не поддерживается");
+            return Err(2);
+        }
+        esign_pdf::sign_one_gost(input, &dst, cfg, invisible, allow_active)
+    } else {
+        if !algo.eq_ignore_ascii_case("auto") {
+            eprintln!("ОШИБКА: неизвестный алгоритм «{algo}». Доступно: auto, gost2012-256");
+            return Err(2);
+        }
+        let token_session = token_session(token, "подписание")?;
+        match &token_session {
+            Some(session) => {
+                esign_pdf::sign_one_external(input, &dst, cfg, session, invisible, allow_active)
+            }
+            None => {
+                let pw = key_password("подписание")?;
+                esign_pdf::sign_one(input, &dst, cfg, pw.as_deref(), invisible, allow_active)
+            }
         }
     };
     match result {

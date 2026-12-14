@@ -182,6 +182,12 @@ CI использует `dtolnay/rust-toolchain@stable`, так что там в
 Вместо экранирования CN собирается как `AttributeTypeAndValue{ oid 2.5.4.3,
 UTF8String }`. Кириллица и запятые теперь кодируются штатно.
 
+Пустой `common_name` при этом раньше молча превращался в `CN=` с пустым значением
+(в RSA-пути такой RDN просто не добавлялся). Исправлено 2026-12-14:
+`self_signed_cert` отвергает пустой/пробельный CN, а `esign generate --algo
+gost2012-256` проверяет это до генерации ключа и возвращает код 2 с подсказкой
+задать `common_name` в `config.json`. Тест — `empty_common_name_is_rejected`.
+
 ## 4. `esign-core/src/gost.rs` — ГОСТ PKIX и CMS
 
 | Объект | Кодировка | Источник |

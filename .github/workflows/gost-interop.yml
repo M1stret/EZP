@@ -65,8 +65,11 @@ jobs:
             -DGOST_BUILD_PROVIDER=OFF
           cmake --build build -j"$(nproc)"
           test -f build/bin/gost.so
+          # GITHUB_ENV подхватывается только следующими шагами — в этом же шаге
+          # переменную надо задать явно, иначе openssl ищет движок в системном
+          # каталоге и падает с «no such engine».
           echo "OPENSSL_ENGINES=/tmp/gost-engine/build/bin" >> "$GITHUB_ENV"
-          openssl engine -t -c gost
+          OPENSSL_ENGINES=/tmp/gost-engine/build/bin openssl engine -t -c gost
 
       - name: Сборка CLI и тесты ГОСТ
         run: |

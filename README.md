@@ -171,3 +171,4 @@ PIN берётся из переменной `ESIGN_TOKEN_PIN` или запра
 * [docs/TRUST.md](docs/TRUST.md) — как добавить сертификат в доверенные
 * [docs/pkcs11.md](docs/pkcs11.md) — подпись с токена (PKCS#11)
 * [docs/SMARTSCREEN.md](docs/SMARTSCREEN.md) — почему предупреждение SmartScreen и что делать
+* [docs/OTCHET_ITOGO.md](docs/OTCHET_ITOGO.md) — итоговый отчёт: ГОСТ Р 34.10-2012 и интероп Rust ↔ Python (что сделано, конвенции байтов, чем проверено)

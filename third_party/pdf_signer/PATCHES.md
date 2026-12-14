@@ -2,7 +2,8 @@
 
 Этот каталог — изменённая копия [pdf_signer](https://crates.io/crates/pdf_signer) 0.3.3
 (MIT/Apache-2.0; файл `LICENSE` сохранён). Код подключён как path-dependency из
-`crates/esign-pdf`. Отличия от оригинала — **только** в двух файлах:
+`crates/esign-pdf`. Отличия от оригинала — в двух файлах (`src/crypto.rs`,
+`src/trust.rs`), плюс отдельный раздел про ГОСТ:
 
 ## src/crypto.rs — проверка чужих подписей
 
@@ -94,3 +95,41 @@ path-dependency из `crates/esign-pdf`; номер версии в `Cargo.toml`
      `CITATION.cff`).
 6. Закоммитить отдельным коммитом «pdf_signer: rebase на <версия>» и
    обновить ссылку на версию апстрима в `CHANGELOG.md`.
+
+## ГОСТ Р 34.10-2012-256 + Стрибог-256 (УНЭП) — `src/crypto.rs` + `src/trust.rs`
+
+Задача: проверять PDF-подписи, сделанные ГОСТ-ключом, и **не** считать их
+недоверенными на уровне цепочки. Всё кодирование — по RFC 9215.
+
+* Новая зависимость `gost2012` (path: `../../crates/gost2012`) — сами примитивы
+  (подпись/проверка по RFC 7091, Стрибог-256 по RFC 6986).
+* `src/crypto.rs`
+  * константы OID: `OID_GOST_PUBKEY_256` (1.2.643.7.1.1.1.1),
+    `OID_GOST_SIGN_256` (1.2.643.7.1.1.3.2), `OID_STREEBOG_256` (1.2.643.7.1.1.2.2);
+  * `digest_data`: ветка Стрибог-256 (байты — в обычном порядке октетов,
+    не в печатном порядке RFC 6986, см. `docs/ZADACHA1_GOST.md` §3.1);
+  * `verify_signed_attrs`: ветка ГОСТ — OID подписи и хэша обязаны
+    согласовываться (`1.2.643.7.1.1.3.2` + Стрибог-256), параметры опущены;
+  * `digest_data` стал `pub(crate)` — нужен тестам ГОСТ-ветки.
+* `src/trust.rs`
+  * `verify_gost(spki_der, msg, sig)` — разбор SPKI по RFC 9215 §4.2–4.3
+    (params = `SEQUENCE{paramSetA}`, `subjectPublicKey` = BIT STRING → OCTET
+    STRING(64) = `LE(x)‖LE(y)`), подпись `BE(s)‖BE(r)`, дайджест Стрибог-256;
+  * `verify_signature` — **ГОСТ-ветка**. Без неё ГОСТ-сертификаты, ГОСТ-CRL и
+    ГОСТ-OCSP всегда давали `false`, то есть корректная ГОСТ-подпись PDF
+    считалась бы недоверенной даже при верной криптографии;
+  * `gost_public_key_from_spki` — общий разбор, `PublicKey::from_octets_le`
+    дополнительно проверяет «на кривой» и `q·Q == ∞`.
+* Тесты (`mod gost_tests` в `src/trust.rs`, 3 шт.): ветка Стрибога в
+  `digest_data`; `verify_gost` принимает корректную подпись и отвергает
+  искажённую подпись/данные/чужой ключ/обрезанную подпись; ГОСТ-ветка
+  достижима именно из `verify_signature`.
+
+* **Подписание**, а не только проверка: `ExternalKeyKind::Gost` в
+  `detect_external_key_kind`, тип `GostSignature([u8; 64])` (BIT STRING =
+  `BE(s)‖BE(r)`, RFC 9215 §2) и ветка в `cms_sign_external`: digest-алгоритм
+  Стрибог-256, алгоритм подписи `1.2.643.7.1.1.3.2`, параметры опущены,
+  хэш содержимого — Стрибог-256 (а не SHA-256, как у RSA/ECDSA-веток).
+  Со стороны вызывающего кода это `esign_pdf::sign_one_gost` (см.
+  `crates/esign-pdf/src/sign.rs`, `GostExternal`), а ключ даёт
+  `esign_core::gost::GostSigner`.

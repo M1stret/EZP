@@ -679,6 +679,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "gost2012"
+version = "0.1.2"
+dependencies = [
+ "num-bigint",
+ "rand_core 0.6.4",
+ "streebog",
+ "thiserror",
+ "zeroize",
+]
+
+[[package]]
 name = "group"
 version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1127,6 +1138,7 @@ dependencies = [
  "ed25519",
  "ed25519-dalek",
  "flate2",
+ "gost2012",
  "lopdf",
  "p12-keystore",
  "p256",
@@ -1640,6 +1652,15 @@ checksum = "d91ed6c858b01f942cd56b37a94b3e0a1798290327d1236e4d9cf4eaca44d29d"
 dependencies = [
  "base64ct",
  "der",
+]
+
+[[package]]
+name = "streebog"
+version = "0.10.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9e7fe6ed8a42cec360e070309427bb7959e102849b0dbaa7de19d5b9860bd536"
+dependencies = [
+ "digest",
 ]
 
 [[package]]

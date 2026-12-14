@@ -95,6 +95,9 @@ features = [
 [dependencies.flate2]
 version = "1"
 
+[dependencies.gost2012]
+path = "../../crates/gost2012"
+
 [dependencies.lopdf]
 version = "0.36"
 

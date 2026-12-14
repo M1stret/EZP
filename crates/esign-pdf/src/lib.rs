@@ -16,7 +16,9 @@ pub mod stamp;
 pub mod verify;
 
 pub use report::write_text_pdf;
-pub use sign::{count_signatures, page_info, sign_one, sign_one_external, SignResult};
+pub use sign::{
+    count_signatures, page_info, sign_one, sign_one_external, sign_one_gost, SignResult,
+};
 pub use verify::{check_pdf, PdfCheckResult, SignatureInfo};
 
 use thiserror::Error;

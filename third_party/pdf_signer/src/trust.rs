@@ -915,9 +915,50 @@ fn verify_signature(tbs: &[u8], oid: ObjectIdentifier, sig: &[u8], signer_spki_d
         verify_ecdsa(signer_spki_der, &Sha512::digest(tbs), sig)
     } else if oid == ID_ED_25519 {
         verify_ed25519(signer_spki_der, tbs, sig)
+    } else if oid == crate::crypto::OID_GOST_SIGN_256 {
+        // Без этой ветки ГОСТ-сертификаты, ГОСТ-CRL и ГОСТ-OCSP всегда давали
+        // бы false, то есть ГОСТ-подпись PDF считалась бы недоверенной.
+        verify_gost(signer_spki_der, tbs, sig)
     } else {
         false // unsupported (e.g. SHA-1)
     }
+}
+
+/// Разбор SPKI ГОСТ Р 34.10-2012-256 (RFC 9215 §4.2-§4.3).
+///
+/// `subjectPublicKey` — BIT STRING, внутри DER OCTET STRING(64) = `LE(x)‖LE(y)`;
+/// параметры — `SEQUENCE{ paramSetA }` (поддерживается только `paramSetA`).
+fn gost_public_key_from_spki(spki_der: &[u8]) -> Option<gost2012::PublicKey> {
+    let spki = spki::SubjectPublicKeyInfoRef::from_der(spki_der).ok()?;
+    if spki.algorithm.oid != crate::crypto::OID_GOST_PUBKEY_256 {
+        return None;
+    }
+    let bits = spki.subject_public_key.as_bytes()?;
+    let inner = der::asn1::OctetStringRef::from_der(bits).ok()?;
+    if inner.as_bytes().len() != 64 {
+        return None;
+    }
+    let mut octets = [0u8; 64];
+    octets.copy_from_slice(inner.as_bytes());
+    // from_octets_le сам проверяет: точка на кривой и q·Q == ∞.
+    gost2012::PublicKey::from_octets_le(&octets, &gost2012::GOST_256_PARAM_SET_A).ok()
+}
+
+/// Проверка подписи ГОСТ Р 34.10-2012-256 над `msg`.
+///
+/// `sig` — 64 байта `BE(s)‖BE(r)`, `msg` — то, что подписано (TBS сертификата,
+/// CRL, signed-атрибуты CMS); хэш считается Стрибогом-256 здесь же.
+pub(crate) fn verify_gost(spki_der: &[u8], msg: &[u8], sig: &[u8]) -> bool {
+    let Some(pk) = gost_public_key_from_spki(spki_der) else {
+        return false;
+    };
+    if sig.len() != gost2012::SIGNATURE_LEN {
+        return false;
+    }
+    let mut signature = [0u8; gost2012::SIGNATURE_LEN];
+    signature.copy_from_slice(sig);
+    let digest = gost2012::streebog256(msg);
+    gost2012::verify(&digest, &pk, &signature, &gost2012::GOST_256_PARAM_SET_A)
 }
 
 /// Verify an Ed25519 certificate signature.
@@ -972,4 +1013,122 @@ fn same_cert(a: &Certificate, b: &Certificate) -> bool {
 
 fn dn(cert: &Certificate) -> String {
     cert.tbs_certificate.subject.to_string()
+}
+
+#[cfg(test)]
+mod gost_tests {
+    //! Проверка ГОСТ-ветки доверия: SPKI по RFC 9215 §4.2-§4.3, подпись
+    //! `BE(s)‖BE(r)`, хэш Стрибог-256. Без этой ветки `verify_signature`
+    //! всегда возвращал бы false для ГОСТ-сертификатов и ГОСТ-CRL.
+
+    use super::{verify_gost, verify_signature};
+    use crate::crypto::{digest_data, OID_GOST_PUBKEY_256, OID_GOST_SIGN_256, OID_STREEBOG_256};
+    use der::asn1::{Any, BitString, OctetString};
+    use der::Encode;
+    use gost2012::{sign, streebog256, PublicKey, SecretKey, GOST_256_PARAM_SET_A};
+    use spki::{AlgorithmIdentifierOwned, SubjectPublicKeyInfoOwned};
+
+    /// SPKI по профилю RFC 9215: params = SEQUENCE{ paramSetA },
+    /// subjectPublicKey = BIT STRING → OCTET STRING(64) = LE(x)‖LE(y).
+    fn spki_der(pk: &PublicKey) -> Vec<u8> {
+        let param_set_a = AlgorithmIdentifierOwned {
+            oid: const_oid::ObjectIdentifier::new_unwrap("1.2.643.7.1.2.1.1.1"),
+            parameters: None,
+        };
+        let algorithm = AlgorithmIdentifierOwned {
+            oid: OID_GOST_PUBKEY_256,
+            parameters: Some(Any::encode_from(&param_set_a).expect("params")),
+        };
+        let inner = OctetString::new(pk.to_octets_le().as_slice())
+            .expect("octet string")
+            .to_der()
+            .expect("der");
+        SubjectPublicKeyInfoOwned {
+            algorithm,
+            subject_public_key: BitString::from_bytes(&inner).expect("bit string"),
+        }
+        .to_der()
+        .expect("spki der")
+    }
+
+    fn identity() -> (SecretKey, PublicKey) {
+        let mut rng = rand::thread_rng();
+        let sk = SecretKey::generate(&GOST_256_PARAM_SET_A, &mut rng);
+        let pk = sk.public_key(&GOST_256_PARAM_SET_A);
+        (sk, pk)
+    }
+
+    #[test]
+    fn gost_digest_branch_is_streebog() {
+        assert_eq!(
+            digest_data(OID_STREEBOG_256, b"data").expect("стрибог"),
+            streebog256(b"data").to_vec()
+        );
+    }
+
+    #[test]
+    fn gost_verify_accepts_valid_and_rejects_tampered() {
+        let (sk, pk) = identity();
+        let spki = spki_der(&pk);
+        let msg = b"TBSCertificate\x00\x01\x02";
+
+        let sig = sign(
+            &streebog256(msg),
+            &sk,
+            &GOST_256_PARAM_SET_A,
+            &mut rand::thread_rng(),
+        );
+        assert!(verify_gost(&spki, msg, &sig), "корректная подпись отвергнута");
+
+        // Искажение подписи.
+        let mut bad = sig;
+        bad[0] ^= 1;
+        assert!(!verify_gost(&spki, msg, &bad), "искажённая подпись принята");
+
+        // Искажение сообщения.
+        assert!(
+            !verify_gost(&spki, b"TBSCertificate\x00\x01\x02\x03", &sig),
+            "подпись принята на других данных"
+        );
+
+        // Чужой ключ.
+        let (_, other) = identity();
+        assert!(
+            !verify_gost(&spki_der(&other), msg, &sig),
+            "подпись принята чужим ключом"
+        );
+
+        // Обрезанная подпись.
+        assert!(!verify_gost(&spki, msg, &sig[..63]), "подпись неверной длины принята");
+    }
+
+    #[test]
+    fn gost_branch_reachable_from_verify_signature() {
+        // Именно эта функция используется для цепочки/CRL/OCSP.
+        let (sk, pk) = identity();
+        let spki = spki_der(&pk);
+        let tbs = b"tbs bytes";
+        let sig = sign(
+            &streebog256(tbs),
+            &sk,
+            &GOST_256_PARAM_SET_A,
+            &mut rand::thread_rng(),
+        );
+
+        assert!(
+            verify_signature(tbs, OID_GOST_SIGN_256, &sig, &spki),
+            "ветка ГОСТ в verify_signature не сработала"
+        );
+        assert!(
+            !verify_signature(tbs, OID_GOST_SIGN_256, &sig[..32], &spki),
+            "обрезанная подпись принята"
+        );
+        // Неподдерживаемый OID по-прежнему даёт false, а не панику.
+        assert!(!verify_signature(
+            tbs,
+            const_oid::ObjectIdentifier::new_unwrap("1.2.840.113549.1.1.5"),
+            &sig,
+            &spki
+        ));
+    }
 }

@@ -106,6 +106,16 @@ pub(crate) struct CmsVerification {
     pub signer_subject: String,
 }
 
+/// ГОСТ Р 34.10-2012-256 (RFC 9215): OID открытого ключа.
+pub(crate) const OID_GOST_PUBKEY_256: ObjectIdentifier =
+    ObjectIdentifier::new_unwrap("1.2.643.7.1.1.1.1");
+/// ГОСТ Р 34.10-2012-256 (RFC 9215): OID подписи (параметры опускаются).
+pub(crate) const OID_GOST_SIGN_256: ObjectIdentifier =
+    ObjectIdentifier::new_unwrap("1.2.643.7.1.1.3.2");
+/// Стрибог-256 (RFC 9215 §3): OID хэша (параметры опускаются).
+pub(crate) const OID_STREEBOG_256: ObjectIdentifier =
+    ObjectIdentifier::new_unwrap("1.2.643.7.1.1.2.2");
+
 fn sha256_alg() -> AlgorithmIdentifierOwned {
     AlgorithmIdentifierOwned {
         oid: ID_SHA_256,
@@ -193,6 +203,8 @@ enum ExternalKeyKind {
     Rsa,
     P256,
     P384,
+    /// ГОСТ Р 34.10-2012-256 (RFC 9215): хэш Стрибог-256, подпись `BE(s)‖BE(r)`.
+    Gost,
 }
 
 /// Detect the external key kind from the leaf certificate's SPKI.
@@ -201,6 +213,9 @@ fn detect_external_key_kind(cert: &Certificate) -> Result<ExternalKeyKind> {
     let oid = spki.algorithm.oid;
     if oid == RSA_ENCRYPTION {
         return Ok(ExternalKeyKind::Rsa);
+    }
+    if oid == OID_GOST_PUBKEY_256 {
+        return Ok(ExternalKeyKind::Gost);
     }
     if oid == ID_EC_PUBLIC_KEY {
         let params = spki
@@ -224,6 +239,32 @@ fn detect_external_key_kind(cert: &Certificate) -> Result<ExternalKeyKind> {
     )))
 }
 
+/// `AlgorithmIdentifier` подписи ГОСТ: параметры опущены (RFC 9215 §2).
+fn gost_sign_alg() -> AlgorithmIdentifierOwned {
+    AlgorithmIdentifierOwned {
+        oid: OID_GOST_SIGN_256,
+        parameters: None,
+    }
+}
+
+/// `AlgorithmIdentifier` Стрибог-256: параметры опущены (RFC 9215 §3).
+fn streebog256_alg() -> AlgorithmIdentifierOwned {
+    AlgorithmIdentifierOwned {
+        oid: OID_STREEBOG_256,
+        parameters: None,
+    }
+}
+
+/// Подпись ГОСТ как значение CMS: 64 байта `BE(s)‖BE(r)` (RFC 9215 §2).
+#[derive(Clone, Debug)]
+struct GostSignature([u8; 64]);
+
+impl SignatureBitStringEncoding for GostSignature {
+    fn to_bitstring(&self) -> der::Result<BitString> {
+        BitString::from_bytes(&self.0)
+    }
+}
+
 /// Convert the raw mechanism output into the CMS signature value type.
 trait FromRawSignature: Sized {
     fn from_raw(raw: &[u8]) -> std::result::Result<Self, String>;
@@ -239,6 +280,20 @@ impl FromRawSignature for p256::ecdsa::DerSignature {
     fn from_raw(raw: &[u8]) -> std::result::Result<Self, String> {
         let sig = p256::ecdsa::Signature::from_slice(raw).map_err(|e| e.to_string())?;
         Ok(sig.to_der())
+    }
+}
+
+impl FromRawSignature for GostSignature {
+    fn from_raw(raw: &[u8]) -> std::result::Result<Self, String> {
+        if raw.len() != 64 {
+            return Err(format!(
+                "ГОСТ-подпись должна быть 64 байта (BE s‖r), получено {}",
+                raw.len()
+            ));
+        }
+        let mut sig = [0u8; 64];
+        sig.copy_from_slice(raw);
+        Ok(Self(sig))
     }
 }
 
@@ -359,6 +414,23 @@ pub(crate) fn cms_sign_external(
                 &adapter,
                 sha256_alg(),
                 Sha256::digest(data).as_slice(),
+                sid,
+                &cert_der,
+                &cert_ders_owned,
+            )?
+        }
+        ExternalKeyKind::Gost => {
+            // Хэш содержимого — Стрибог-256, подпись — ГОСТ Р 34.10-2012-256.
+            let adapter = ExternalAdapter::<GostSignature> {
+                signer,
+                sig_alg: gost_sign_alg(),
+                _sig: std::marker::PhantomData,
+            };
+            let digest = gost2012::streebog256(data);
+            build_signed_data::<_, GostSignature>(
+                &adapter,
+                streebog256_alg(),
+                &digest,
                 sid,
                 &cert_der,
                 &cert_ders_owned,
@@ -997,6 +1069,16 @@ fn verify_signed_attrs<'a>(
             ));
         }
         crate::trust::verify_ed25519(&spki_der, &signed_attrs_der, sig_bytes)
+    } else if spki.algorithm.oid == OID_GOST_PUBKEY_256 {
+        // ГОСТ Р 34.10-2012-256: хэш Стрибог-256, OID подписи и хэша должны
+        // согласовываться, параметры — опущены (RFC 9215 §2-§3).
+        if sig_alg != OID_GOST_SIGN_256 || digest_oid != OID_STREEBOG_256 {
+            return Err(Error::Verification(format!(
+                "unsupported or inconsistent GOST signature algorithm {sig_alg} \
+                 (expected 1.2.643.7.1.1.3.2 with Streebog-256)"
+            )));
+        }
+        crate::trust::verify_gost(&spki_der, &signed_attrs_der, sig_bytes)
     } else {
         return Err(Error::Verification("unsupported signer key algorithm".into()));
     };
@@ -1175,7 +1257,7 @@ fn rsa_pss_verify(
 }
 
 /// Hash `data` with the digest named by `oid` (SHA-1 legacy / SHA-256/384/512).
-fn digest_data(oid: ObjectIdentifier, data: &[u8]) -> Result<Vec<u8>> {
+pub(crate) fn digest_data(oid: ObjectIdentifier, data: &[u8]) -> Result<Vec<u8>> {
     if oid == ID_SHA_1 {
         Ok(Sha1::digest(data).to_vec())
     } else if oid == ID_SHA_256 {
@@ -1184,6 +1266,10 @@ fn digest_data(oid: ObjectIdentifier, data: &[u8]) -> Result<Vec<u8>> {
         Ok(Sha384::digest(data).to_vec())
     } else if oid == ID_SHA_512 {
         Ok(Sha512::digest(data).to_vec())
+    } else if oid == OID_STREEBOG_256 {
+        // ГОСТ Р 34.11-2012, 256 бит. Байты — в обычном порядке октетов
+        // (не в печатном порядке RFC 6986, см. docs/ZADACHA1_GOST.md §3.1).
+        Ok(gost2012::streebog256(data).to_vec())
     } else {
         Err(Error::Verification("unsupported digest algorithm".into()))
     }

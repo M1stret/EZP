@@ -61,12 +61,32 @@ impl pdf_signer::ExternalSigner for TokenExternal<'_> {
     }
 }
 
-/// Ключ подписания: классический PKCS#12 либо токен по PKCS#11.
+/// Обёртка ГОСТ-ключа под `pdf_signer::ExternalSigner`.
+///
+/// PDF-библиотека собирает CMS `SignedAttributes` сама; ГОСТ-подпись по их DER
+/// считает `esign_core::gost::GostSigner` (Стрибог-256 + RFC 7091).
+struct GostExternal<'a> {
+    signer: &'a esign_core::gost::GostSigner,
+}
+
+impl pdf_signer::ExternalSigner for GostExternal<'_> {
+    fn certificate_ders(&self) -> &[Vec<u8>] {
+        self.signer.certificate_ders()
+    }
+
+    fn sign_attrs(&self, attrs_der: &[u8]) -> std::result::Result<Vec<u8>, String> {
+        Ok(self.signer.sign_attrs(attrs_der).to_vec())
+    }
+}
+
+/// Ключ подписания: классический PKCS#12, токен по PKCS#11 или ГОСТ-ключ.
 enum SigningKey<'a> {
     /// Пароль для cert.pfx (из `SecretHolder`); `None` — ключ без пароля.
     Pfx(Option<&'a str>),
     /// Открытая сессия токена (PIN уже принят токеном).
     Token(&'a esign_core::pkcs11::TokenSession),
+    /// ГОСТ Р 34.10-2012-256 + Стрибог-256 (УНЭП), файлы `gost_key.der`/`gost_cert.der`.
+    Gost(&'a esign_core::gost::GostSigner),
 }
 
 /// Подписать `src` → `dst`. `password` — пароль ключа (из `SecretHolder`).
@@ -93,6 +113,35 @@ pub fn sign_one_external(
     allow_active: bool,
 ) -> Result<SignResult> {
     sign_one_impl(src, dst, cfg, invisible, allow_active, SigningKey::Token(token))
+}
+
+/// Подписать `src` → `dst` ГОСТ-ключом (ГОСТ Р 34.10-2012-256 + Стрибог-256).
+///
+/// Ключ и сертификат берутся из `cfg.cert_dir()` (`gost_key.der`, `gost_cert.der`) —
+/// их создаёт `esign generate --algo gost2012-256`. Криптография — УНЭП-класса:
+/// ключ программный, паролем не защищён.
+pub fn sign_one_gost(
+    src: &Path,
+    dst: &Path,
+    cfg: &Config,
+    invisible: bool,
+    allow_active: bool,
+) -> Result<SignResult> {
+    let dir = cfg.cert_dir();
+    let signer = esign_core::gost::GostSigner::from_cert_dir(&dir).map_err(|e| {
+        PdfError::Sign(format!(
+            "ГОСТ-ключ ({}): {e} — сначала: esign generate --algo gost2012-256",
+            dir.display()
+        ))
+    })?;
+    sign_one_impl(
+        src,
+        dst,
+        cfg,
+        invisible,
+        allow_active,
+        SigningKey::Gost(&signer),
+    )
 }
 
 fn sign_one_impl(
@@ -181,6 +230,11 @@ fn sign_one_impl(
             pdf_signer::sign_pdf_file_external(src, dst, &adapter, &opts)
                 .map_err(|e| PdfError::Sign(format!("подпись PDF (токен): {e}")))?;
         }
+        SigningKey::Gost(signer) => {
+            let adapter = GostExternal { signer };
+            pdf_signer::sign_pdf_file_external(src, dst, &adapter, &opts)
+                .map_err(|e| PdfError::Sign(format!("подпись PDF (ГОСТ): {e}")))?;
+        }
     }
 
     // Журнал: хэш подписанного файла как идентификатор подписи.
@@ -190,6 +244,7 @@ fn sign_one_impl(
         SigningKey::Token(session) => {
             format!(" token={} slot={}", session.token_label(), session.slot_id())
         }
+        SigningKey::Gost(_) => " algo=gost2012-256".to_string(),
     };
     if let Ok(audit) = esign_core::audit::Audit::open() {
         let _ = audit.log(

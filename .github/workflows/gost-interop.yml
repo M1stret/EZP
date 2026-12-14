@@ -114,17 +114,45 @@ jobs:
           test "$ENGINE_DIGEST" = "$OUR_DIGEST"
           echo "СТРИБОГ-256 СОВПАДАЕТ — третья реализация считает так же"
 
+      # Каждая проверка выполняется независимо: расхождение по α не должно
+      # скрывать остальные результаты. Итог печатается сводкой.
       - name: 'Третий арбитр: проверка подписи openssl + gost-engine (сейчас ожидается расхождение)'
         continue-on-error: true
         run: |
-          set -euo pipefail
+          set -uo pipefail
           export ESIGN_DATA_DIR="$GOST_WORK/data"
           CERT="$ESIGN_DATA_DIR/cert/cert.pem"
-          echo '--- самоподпись сертификата (openssl verify -check_ss_sig) ---'
-          openssl verify -engine gost -check_ss_sig -CAfile "$CERT" "$CERT"
-          echo '--- отсоединённая ГОСТ-подпись (openssl cms -verify) ---'
-          openssl cms -verify -engine gost -binary -inform DER \
-            -in "$GOST_WORK/doc.txt.sig" -content "$GOST_WORK/doc.txt" -noverify -out /dev/null
-          echo '--- ГОСТ-подпись PDF: CMS разбирается движком (--cmsout) ---'
-          python -c "import re,sys,binascii,pathlib; b=pathlib.Path('$GOST_WORK/signed.pdf').read_bytes(); h=re.search(rb'/Contents\s*<([0-9A-Fa-f\s]+)>', b).group(1); pathlib.Path('$GOST_WORK/sig.der').write_bytes(binascii.unhexlify(re.sub(rb'\s+', b'', h)))"
-          openssl cms -cmsout -print -inform DER -in "$GOST_WORK/sig.der" -engine gost | head -20
+          FAILED=0
+
+          echo '=== 1. самоподпись сертификата: openssl verify -check_ss_sig ==='
+          if openssl verify -engine gost -check_ss_sig -CAfile "$CERT" "$CERT"; then
+            echo '[ok] self-signed: подпись сертификата сходится с эталоном'
+          else
+            echo '[FAIL] self-signed: движок не подтвердил подпись нашего сертификата'
+            FAILED=1
+          fi
+
+          echo '=== 2. отсоединённая ГОСТ-подпись: openssl cms -verify ==='
+          if openssl cms -verify -engine gost -binary -inform DER \
+               -in "$GOST_WORK/doc.txt.sig" -content "$GOST_WORK/doc.txt" -noverify -out /dev/null; then
+            echo '[ok] .sig: подпись файла проверена движком'
+          else
+            echo '[FAIL] .sig: движок отклонил подпись файла'
+            FAILED=1
+          fi
+
+          echo '=== 3. ГОСТ-подпись PDF: CMS разбирается движком (--cmsout) ==='
+          python -c "import re,binascii,pathlib; b=pathlib.Path('$GOST_WORK/signed.pdf').read_bytes(); h=re.search(rb'/Contents\s*<([0-9A-Fa-f\s]+)>', b).group(1); pathlib.Path('$GOST_WORK/sig.der').write_bytes(binascii.unhexlify(re.sub(rb'\s+', b'', h)))"
+          if openssl cms -cmsout -print -inform DER -in "$GOST_WORK/sig.der" -engine gost | grep -q 'GOST R 34.10-2012'; then
+            echo '[ok] PDF: движок разобрал CMS и увидел ГОСТ-ОИДы'
+          else
+            echo '[FAIL] PDF: движок не разобрал CMS'
+            FAILED=1
+          fi
+
+          echo '=== сводка ==='
+          if [ "$FAILED" -ne 0 ]; then
+            echo 'Есть расхождения с эталонной реализацией — см. docs/ZADACHA2_INTEROP.md §10'
+            exit 1
+          fi
+          echo 'Все три проверки эталонной реализацией пройдены'

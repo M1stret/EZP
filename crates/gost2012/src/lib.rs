@@ -252,12 +252,23 @@ mod tests {
         let sk = SecretKey::from_be_bytes(&arr32(d), c).expect("d корректен");
         let kk = SecretKey::from_be_bytes(&arr32(k), c).expect("k корректен");
 
-        // В RFC 7091 §7 α = e, поэтому подписываем «дайджест», равный e.
-        let digest = arr32(e);
+        // В RFC 7091 §7 сразу задано α = e (число). Наши октеты дайджеста —
+        // обратный печатному порядок (см. sign.rs, «Порядок байтов»), поэтому
+        // подаём байты числа e в реверсе: int_le(reverse(BE(e))) = e.
+        let digest = {
+            let mut d = arr32(e);
+            d.reverse();
+            d
+        };
         assert_eq!(
             sign::digest_to_e(&digest, c),
             BigUint::from_bytes_be(&arr32(e)),
-            "α должен читаться как big-endian"
+            "α = int_le(наши октеты) должен дать напечатанное в RFC число e"
+        );
+        assert_ne!(
+            sign::digest_to_e(&digest, c),
+            BigUint::from_bytes_le(&arr32(e)),
+            "α не должен читаться как big-endian от печатного порядка"
         );
 
         let sig = sign_with_k(&digest, &sk, &kk, c).expect("подпись построена");
@@ -293,7 +304,13 @@ mod tests {
         oct[32..].copy_from_slice(&unhex(&hex_rev(qy)));
         let pk = PublicKey::from_octets_le(&oct, c).expect("Q на кривой и в подгруппе");
 
-        let digest = arr32("2DFBC1B372D89A1188C09C52E0EEC61FCE52032AB1022E8E67ECE6672B043EE5");
+        // α = e из RFC 7091 §7 подаём октетами в обратном печатному порядке:
+        // int_le(эти октеты) = e (см. sign.rs, «Порядок байтов»).
+        let digest = {
+            let mut d = arr32("2DFBC1B372D89A1188C09C52E0EEC61FCE52032AB1022E8E67ECE6672B043EE5");
+            d.reverse();
+            d
+        };
         let sig = arr64(
             "01456C64BA4642A1653C235A98A60249BCD6D3F746B631DF928014F6C5BF9C40\
              41AA28D2F1AB148280CD9ED56FEDA41974053554A42767B83AD043FD39DC0493",
@@ -305,7 +322,7 @@ mod tests {
         );
 
         // Промежуточная величина RFC 7091 §7: z₂ = (−r·v) mod q.
-        let e = BigUint::from_bytes_be(&digest);
+        let e = sign::digest_to_e(&digest, c);
         let (r_bytes, _s) = parse_signature(&sig);
         let r = BigUint::from_bytes_be(&r_bytes);
         let v = ctx.qinv(&e);
@@ -365,7 +382,7 @@ mod tests {
 
     #[test]
     fn e2e_kat_streebog256_m2_and_roundtrip() {
-        // Полная цепочка: Стрибог-256 → α (BE) → подпись → проверка.
+        // Полная цепочка: Стрибог-256 → α (LE) → подпись → проверка.
         let c = &GOST_256_PARAM_SET_A;
         let mut rng = TestRng(0x5EED_1234_5678_9ABC);
 
@@ -379,11 +396,13 @@ mod tests {
 
         assert!(verify(&digest, &pk, &sig, c), "E2E-KAT: подпись M2 не проверилась");
 
-        // α = int(digest,'big') mod q, и это не little-endian-прочтение.
+        // α = int(digest,'little') mod q — как в RFC 7091 §5.3/§6.1 и в
+        // gost-engine (BN_lebin2bn). Big-endian-прочтение дало бы другое число:
+        // именно оно раньше ломало проверку подписи третьим арбитром.
         let ctx = c.ctx();
-        let e_be = BigUint::from_bytes_be(&digest) % &ctx.q;
-        assert_eq!(digest_to_e(&digest, c), e_be, "α = int(digest,'big') mod q");
         let e_le = BigUint::from_bytes_le(&digest) % &ctx.q;
-        assert_ne!(e_be, e_le, "α не должен читаться как little-endian");
+        assert_eq!(digest_to_e(&digest, c), e_le, "α = int(digest,'little') mod q");
+        let e_be = BigUint::from_bytes_be(&digest) % &ctx.q;
+        assert_ne!(e_be, e_le, "α не должен читаться как big-endian");
     }
 }

@@ -2,14 +2,24 @@
 //!
 //! ## Порядок байтов — окончательные решения
 //!
-//! **α (хэш как число).** `α = int(digest, 'big') mod q`: дайджест читается как
-//! **big-endian**, старший байт выхода хэш-функции — первый:
-//! * RFC 7091 §5.3 — `H = (α_{l−1}, …, α₀)`, `α = Σ αᵢ·2ⁱ`;
-//! * RFC 6986 §9 п. 3.6 — 256-битный выход Стрибога есть `MSB_256(g₀(h, ε))`.
+//! **α (хэш как число).** `α = int(digest, 'little') mod q`: первый октет
+//! дайджеста — **младший**.
 //!
-//! Замечание из README `gost-engine` о little-endian относится к связке
-//! ГОСТ Р 34.11-94 / 34.10-2001 и к 2012/Стрибогу не применяется. Здесь
-//! `BigUint::from_bytes_be(digest)` — сознательно и по RFC; менять нельзя.
+//! Обоснование (RFC 7091 §5.3 и §6.1): двоичный вектор `H = (α_{l−1}, …, α_0)`,
+//! «low-order bits are placed on the right-hand side of the notation, while the
+//! high-order ones are placed on the left-hand side», `α = Σ αᵢ·2ⁱ`. Векторы в
+//! ГОСТ печатаются от старшего к младшему, то есть печатный порядок байтов
+//! **обратен** порядку октетов, который отдают реализации (это же видно на
+//! Стрибоге: см. `M2_RFC`/`M2_HASH_RFC` в `lib.rs` — RFC печатает и сообщение,
+//! и хэш в обратном порядке). Отсюда `α = int_be(печатный порядок) =
+//! int_le(октеты)`, и `gost-engine` делает ровно это: `BN_lebin2bn`.
+//!
+//! **История.** До 2026-12-14 здесь стояло `from_bytes_be` с комментарием
+//! «менять нельзя»; независимая проверка третьим арбитром (OpenSSL +
+//! `gost-engine`, см. `docs/ZADACHA2_INTEROP.md` §10) показала, что такая
+//! подпись не проверяется ни одним CryptoPro-совместимым стеком. Первые два
+//! арбитра (`наш код` и `gostcrypto`) ошибались одинаково, поэтому «интероп»
+//! был зелёным.
 //!
 //! **Подпись на проводе** (RFC 9215 §2): 64 байта `BE(s) ‖ BE(r)` — сначала
 //! 32 байта `s`, затем 32 байта `r`. Именно это возвращает [`sign`].
@@ -44,10 +54,15 @@ pub const SIGN_256_OID: &str = "1.2.643.7.1.1.3.2";
 /// OID открытого ключа `id-tc26-gost3410-12-256` (RFC 9215 §4.1).
 pub const PUBLIC_KEY_256_OID: &str = "1.2.643.7.1.1.1.1";
 
-/// `α = int(digest, 'big') mod q` — RFC 7091 §5.3, RFC 6986 §9 п. 3.6.
+/// `α = int(digest, 'little') mod q` — RFC 7091 §5.3, §6.1.
+///
+/// Дайджест читается как little-endian: первый октет — младший. Обоснование —
+/// в док-комментарии модуля; кратко: печатный порядок ГОСТ обратен порядку
+/// октетов, поэтому `int_le(октеты) = int_be(печатный вектор)`, и так же
+/// считает `gost-engine` (`BN_lebin2bn`).
 pub fn digest_to_e(digest: &[u8; DIGEST_LEN], c: &CurveParams) -> BigUint {
     let ctx = c.ctx();
-    ctx.qmod(&BigUint::from_bytes_be(digest))
+    ctx.qmod(&BigUint::from_bytes_le(digest))
 }
 
 fn one() -> BigUint {
@@ -241,7 +256,7 @@ pub fn sign_with_k(
     c: &CurveParams,
 ) -> Result<[u8; SIGNATURE_LEN]> {
     let ctx = c.ctx();
-    let e = ctx.qmod(&BigUint::from_bytes_be(digest));
+    let e = digest_to_e(digest, c);
     if e < one() {
         return Err(GostError::BadScalar);
     }
@@ -294,7 +309,7 @@ pub fn verify(
         return false;
     }
 
-    let e = ctx.qmod(&BigUint::from_bytes_be(digest));
+    let e = digest_to_e(digest, c);
     if e < one() {
         return false;
     }

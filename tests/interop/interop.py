@@ -273,8 +273,15 @@ def _gost_cms_checks(cms_der: bytes, content: bytes, data_dir: Path) -> bool:
     # RFC 9215 §2: первые 32 байта — BE(s), вторые — BE(r).
     # gostcrypto ждёт r‖s, поэтому половины меняются местами.
     sig_for_gostcrypto = signature[32:] + signature[:32]
+    # α: gostcrypto читает дайджест как big-endian (`bytearray_to_int` =
+    # int.from_bytes(..., 'big')), а RFC 7091 §5.3/§6.1 и gost-engine
+    # (`BN_lebin2bn`) — как little-endian. Мы теперь следуем эталону, поэтому
+    # для gostcrypto октеты дайджеста переворачиваются (см. §10 в
+    # docs/ZADACHA2_INTEROP.md: это расхождение gostcrypto, а не наше).
+    digest_for_gostcrypto = digest_attrs[::-1]
     try:
-        verified = new(MODE_256, curve).verify(pub, digest_attrs, bytearray(sig_for_gostcrypto))
+        verified = new(MODE_256, curve).verify(pub, bytearray(digest_for_gostcrypto),
+                                               bytearray(sig_for_gostcrypto))
     except Exception as e:  # noqa: BLE001
         verified = False
         print(f"    (gostcrypto: {e})")
@@ -327,7 +334,10 @@ def cmd_sign_gost_sig(target: Path, data_dir: Path) -> int:
     # Подпись считается по DER SET OF (0x31) — asn1crypto отдаёт именно его.
     digest_attrs = bytes(gosthash.new("streebog256", data=attrs.dump()).digest())
     curve = CURVES_R_1323565_1_024_2019["id-tc26-gost-3410-2012-256-paramSetA"]
-    sig_rs = bytes(new(MODE_256, curve).sign(private_be, digest_attrs))
+    # α: gostcrypto читает дайджест как big-endian, эталон (RFC 7091, gost-engine)
+    # — как little-endian. Переворачиваем октеты на входе, чтобы gostcrypto
+    # посчитал α по RFC; на выходе подпись уже стандартная по смыслу.
+    sig_rs = bytes(new(MODE_256, curve).sign(private_be, bytearray(digest_attrs[::-1])))
     # gostcrypto отдаёт r‖s, а RFC 9215 §2 требует BE(s)‖BE(r).
     sig_rfc = sig_rs[32:] + sig_rs[:32]
 

@@ -11,11 +11,10 @@ name: ГОСТ-интероп (Linux, третий арбитр)
 #   3. OpenSSL + gost-engine: разбор нашего сертификата, Стрибог-256
 #      (сверка с нашим messageDigest) и проверка самой подписи.
 #
-# ВАЖНО (см. docs/ZADACHA2_INTEROP.md §10): пункт 3 сейчас ожидаемо показывает
-# расхождение по порядку байтов в α (у нас α = int(digest,'big'), у gost-engine —
-# little-endian). Поэтому шаг проверки подписи помечен continue-on-error: job
-# остаётся зелёным, но расхождение видно в логах и не забыто. Когда α будет
-# приведён к эталону — снять continue-on-error.
+# ВАЖНО (см. docs/ZADACHA2_INTEROP.md §10 и §11): третий арбитр — это и есть
+# проверка на совместимость с CryptoPro-подобными стеками. До 2026-12-14 он
+# показывал расхождение по α (у нас было int_be(digest), у эталона — int_le);
+# α исправлен, шаг проверки подписи стал обязательным.
 
 on:
   push:
@@ -114,10 +113,9 @@ jobs:
           test "$ENGINE_DIGEST" = "$OUR_DIGEST"
           echo "СТРИБОГ-256 СОВПАДАЕТ — третья реализация считает так же"
 
-      # Каждая проверка выполняется независимо: расхождение по α не должно
-      # скрывать остальные результаты. Итог печатается сводкой.
-      - name: 'Третий арбитр: проверка подписи openssl + gost-engine (сейчас ожидается расхождение)'
-        continue-on-error: true
+      # Каждая проверка выполняется независимо: одна неудача не скрывает
+      # остальные результаты, итоговая сводка — в конце шага.
+      - name: 'Третий арбитр: проверка подписи openssl + gost-engine'
         run: |
           set -uo pipefail
           export ESIGN_DATA_DIR="$GOST_WORK/data"
@@ -141,12 +139,14 @@ jobs:
             FAILED=1
           fi
 
-          echo '=== 3. ГОСТ-подпись PDF: CMS разбирается движком (--cmsout) ==='
-          python -c "import re,binascii,pathlib; b=pathlib.Path('$GOST_WORK/signed.pdf').read_bytes(); h=re.search(rb'/Contents\s*<([0-9A-Fa-f\s]+)>', b).group(1); pathlib.Path('$GOST_WORK/sig.der').write_bytes(binascii.unhexlify(re.sub(rb'\s+', b'', h)))"
-          if openssl cms -cmsout -print -inform DER -in "$GOST_WORK/sig.der" -engine gost | grep -q 'GOST R 34.10-2012'; then
-            echo '[ok] PDF: движок разобрал CMS и увидел ГОСТ-ОИДы'
+          echo '=== 3. ГОСТ-подпись PDF: CMS из /Contents проверяется по ByteRange ==='
+          # Одною строкой: heredoc внутри run-блока ломает YAML.
+          python -c "import binascii,pathlib,re,sys; w=pathlib.Path('$GOST_WORK'); pdf=(w/'signed.pdf').read_bytes(); h=re.search(rb'/Contents\s*<([0-9A-Fa-f\s]+)>',pdf).group(1); (w/'sig.der').write_bytes(binascii.unhexlify(re.sub(rb'\s+',b'',h))); g=re.search(rb'/ByteRange\s*\[\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s*\]',pdf).groups(); a,l1,c,l2=(int(x) for x in g); (w/'content.bin').write_bytes(pdf[a:a+l1]+pdf[c:c+l2])"
+          if openssl cms -verify -engine gost -binary -inform DER \
+               -in "$GOST_WORK/sig.der" -content "$GOST_WORK/content.bin" -noverify -out /dev/null; then
+            echo '[ok] PDF: подпись по ByteRange проверена движком'
           else
-            echo '[FAIL] PDF: движок не разобрал CMS'
+            echo '[FAIL] PDF: движок отклонил подпись PDF'
             FAILED=1
           fi
 

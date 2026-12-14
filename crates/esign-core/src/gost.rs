@@ -271,6 +271,17 @@ pub fn self_signed_cert(
     // DN собираем структурно, а не разбором RFC 4514-строки: так CN с запятыми,
     // пробелами и кириллицей кодируется корректно (UTF8String), без разыменования
     // правил экранирования.
+    //
+    // Пустой CN недопустим: раньше он молча превращался в `CN=` с пустым
+    // значением — сертификат с «пустым именем владельца», который потом никто
+    // не может опознать (и который RSA-путь, в отличие от ГОСТ, просто не
+    // добавлял в DN). Ошибка громкая: подставить сюда нечего, кроме мусора.
+    if params.common_name.trim().is_empty() {
+        return Err(cert_err(
+            "CN",
+            "пустое имя владельца: задайте common_name в config.json",
+        ));
+    }
     let cn_value = Utf8StringRef::new(&params.common_name)
         .map_err(|e| cert_err("CN", e))?;
     let cn = AttributeTypeAndValue {
@@ -740,6 +751,24 @@ mod tests {
             serial: Some(vec![0x2a, 0x7b, 0x01]),
         })
         .expect("идентичность создаётся")
+    }
+
+    #[test]
+    fn empty_common_name_is_rejected() {
+        // Пустой CN не должен проходить: сертификат без имени владельца
+        // бесполезен, а `CN=` с пустой строкой — просто мусор в DN.
+        for cn in ["", "   ", "\t\n"] {
+            let params = SelfSignedParams::new(cn, 30);
+            let err = generate_identity(&params)
+                .err()
+                .unwrap_or_else(|| panic!("CN {cn:?} принят, а не должен"));
+            let msg = err.to_string();
+            assert!(msg.contains("CN"), "сообщение без указания на CN: {msg}");
+            assert!(
+                msg.contains("common_name"),
+                "сообщение не подсказывает, где задать имя: {msg}"
+            );
+        }
     }
 
     #[test]

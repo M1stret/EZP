@@ -679,6 +679,13 @@ fn cmd_generate(cfg: &Config, algo: &str) -> Result<u8, u8> {
 fn cmd_generate_gost(cfg: &Config) -> Result<u8, u8> {
     use esign_core::gost::{self, SelfSignedParams};
 
+    if cfg.common_name.trim().is_empty() {
+        eprintln!("ОШИБКА: не задано имя владельца (common_name).");
+        eprintln!("  ГОСТ-сертификат без CN не выпускается: укажите common_name в config.json");
+        eprintln!("  (каталог данных: {}), например \"common_name\": \"Иванов Иван\".", esign_core::config::Config::data_dir().display());
+        return Err(2);
+    }
+
     let params = SelfSignedParams {
         common_name: cfg.common_name.clone(),
         days: cfg.valid_days as i64,

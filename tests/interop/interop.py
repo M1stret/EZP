@@ -9,6 +9,7 @@
     python3 interop.py gen-ec      <data_dir> <password>   # EC P-256 приложение: cert/cert.pem + cert.pfx
     python3 interop.py verify-gost-pdf <pdf> <data_dir>    # ГОСТ-подпись PDF (gostcrypto, независимо)
     python3 interop.py verify-gost-sig <file> <sig> <data_dir>  # ГОСТ .sig (gostcrypto)
+    python3 interop.py sign-gost-sig   <file> <data_dir>       # Python подписывает ГОСТ → .sig
 
 `data_dir` — каталог с cert/cert.pem, cert/cert.pfx и trust/*.pem
 (тот же формат, что у Python-версии и у Rust-версии).
@@ -286,6 +287,78 @@ def _gost_cms_checks(cms_der: bytes, content: bytes, data_dir: Path) -> bool:
     return ok and trusted
 
 
+def cmd_sign_gost_sig(target: Path, data_dir: Path) -> int:
+    """Отсоединённая ГОСТ-подпись силами Python → `<файл>.sig`.
+
+    Обратное направление интеропа: CMS собирает asn1crypto, подписывает
+    gostcrypto, а проверяет потом Rust. Формат — строго RFC 9215:
+    подпись `BE(s)‖BE(r)`, алгоритмы без parameters, signed-атрибуты
+    (contentType + messageDigest), ключ в SPKI — LE(x)‖LE(y).
+    """
+    try:
+        from gostcrypto import gosthash
+        from gostcrypto.gostsignature import CURVES_R_1323565_1_024_2019, MODE_256, new
+    except ImportError:
+        print("GOST_SKIP: gostcrypto не установлен (pip install gostcrypto)")
+        return 3
+    from asn1crypto import cms as acms, x509 as ax509
+
+    cert_path = cert_dir(data_dir) / "gost_cert.der"
+    key_path = cert_dir(data_dir) / "gost_key.der"
+    if not cert_path.exists() or not key_path.exists():
+        print(f"GOST_SIGN_FAIL: нет {cert_path.name}/{key_path.name} в каталоге данных")
+        return 4
+
+    # PKCS#8: последние 32 байта — скаляр; в файле он LE, gostcrypto ждёт BE.
+    key_der = key_path.read_bytes()
+    if key_der[-34:-32] != b"\x04\x20":
+        print("GOST_SIGN_FAIL: неожиданный формат gost_key.der (ожидался PKCS#8 с OCTET STRING(32))")
+        return 4
+    private_be = key_der[-32:][::-1]
+
+    cert = ax509.Certificate.load(cert_path.read_bytes())
+    data = target.read_bytes()
+    digest = bytes(gosthash.new("streebog256", data=data).digest())
+
+    attrs = acms.CMSAttributes([
+        acms.CMSAttribute({"type": "content_type", "values": ["data"]}),
+        acms.CMSAttribute({"type": "message_digest", "values": [digest]}),
+    ])
+    # Подпись считается по DER SET OF (0x31) — asn1crypto отдаёт именно его.
+    digest_attrs = bytes(gosthash.new("streebog256", data=attrs.dump()).digest())
+    curve = CURVES_R_1323565_1_024_2019["id-tc26-gost-3410-2012-256-paramSetA"]
+    sig_rs = bytes(new(MODE_256, curve).sign(private_be, digest_attrs))
+    # gostcrypto отдаёт r‖s, а RFC 9215 §2 требует BE(s)‖BE(r).
+    sig_rfc = sig_rs[32:] + sig_rs[:32]
+
+    signer_info = acms.SignerInfo({
+        "version": "v1",
+        "sid": acms.SignerIdentifier({
+            "issuer_and_serial_number": acms.IssuerAndSerialNumber({
+                "issuer": cert.issuer,
+                "serial_number": cert.serial_number,
+            }),
+        }),
+        "digest_algorithm": {"algorithm": GOST_DIGEST_OID},
+        "signed_attrs": attrs,
+        "signature_algorithm": {"algorithm": GOST_SIG_OID},
+        "signature": sig_rfc,
+    })
+    signed_data = acms.SignedData({
+        "version": "v1",
+        "digest_algorithms": [{"algorithm": GOST_DIGEST_OID}],
+        "encap_content_info": {"content_type": "data"},
+        "certificates": [cert],
+        "signer_infos": [signer_info],
+    })
+    der = acms.ContentInfo({"content_type": "signed_data", "content": signed_data}).dump()
+
+    sig_path = target.with_name(target.name + ".sig")
+    sig_path.write_bytes(der)
+    print(f"PY_GOST_SIG_OK: {sig_path} ({len(der)} байт)")
+    return 0
+
+
 def _with_gostcrypto(fn):
     """Общий каркас: нет gostcrypto — код 3 («пропущено»), иначе 0/2."""
     try:
@@ -404,6 +477,8 @@ def main(argv):
         return cmd_verify_gost_pdf(Path(args[0]), Path(args[1]))
     if cmd == "verify-gost-sig" and len(args) == 3:
         return cmd_verify_gost_sig(Path(args[0]), Path(args[1]), Path(args[2]))
+    if cmd == "sign-gost-sig" and len(args) == 2:
+        return cmd_sign_gost_sig(Path(args[0]), Path(args[1]))
     print("неверные аргументы\n" + __doc__)
     return 1
 

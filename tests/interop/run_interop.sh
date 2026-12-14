@@ -10,10 +10,12 @@
 #   C. Rust проверяет demo_signed_pyhanko.pdf из репозитория (подписан Python-версией).
 #   D. Иностранные подписи pyHanko: SHA-1 (legacy) и RSASSA-PSS.
 #   F. ECDSA P-256: Python создаёт EC-приложение → подписывает .sig и PDF → Rust проверяет.
-#   G. ГОСТ Р 34.10-2012-256: Rust подписывает PDF ГОСТ-ключом → независимая
-#      проверка gostcrypto (Python): ОИДы, Стрибог-256 по байтовому диапазону,
-#      подпись по signedAttrs, доверие. pyHanko ГОСТ не умеет, поэтому арбитр —
-#      gostcrypto, отдельная реализация ГОСТ 34.10-2012/34.11-2012.
+#   G. ГОСТ Р 34.10-2012-256: Rust подписывает PDF и .sig ГОСТ-ключом →
+#      независимая проверка gostcrypto (Python): ОИДы, Стрибог-256 по байтовому
+#      диапазону, подпись по signedAttrs, доверие. pyHanko ГОСТ не умеет, поэтому
+#      арбитр — gostcrypto, отдельная реализация ГОСТ 34.10-2012/34.11-2012.
+#      Обратное направление тоже есть: Python собирает CMS (asn1crypto+gostcrypto)
+#      и подписывает ГОСТ-ключом → Rust verify-file должен её принять.
 #      Только этот раздел: ESIGN_INTEROP_ONLY=gost bash tests/interop/run_interop.sh …
 # Ничего в репозитории не меняется: все файлы — во временном каталоге.
 set -euo pipefail
@@ -132,6 +134,32 @@ PYEOF
   [ "$RUST_RC" -ne 0 ] || fail "G6 Rust признал испорченный файл корректным"
   [ "$PY_RC" -eq 2 ] || fail "G6 Python не выдал отказ (код $PY_RC)"
   echo "  Rust: отказ (код $RUST_RC), Python: отказ (код $PY_RC)"
+
+  # Обратное направление: CMS собирает Python (asn1crypto + gostcrypto),
+  # подпись — строго RFC 9215 (BE(s)‖BE(r), ОИДы без parameters).
+  step "G7. Python подписывает ГОСТ-ключом (.sig) → Rust verify-file"
+  printf 'interop: ГОСТ-подпись файла из Python\n' > "$WORK/gost_py.txt"
+  set +e
+  $PY sign-gost-sig "$WORK/gost_py.txt" "$GDATA"
+  RC=$?
+  set -e
+  if [ "$RC" -eq 3 ]; then
+    echo "  (G7 пропущен: gostcrypto не установлен)"
+  elif [ "$RC" -ne 0 ]; then
+    fail "G7 python sign-gost-sig"
+  else
+    ESIGN_DATA_DIR="$GDATA" "$SIGN" verify-file "$WORK/gost_py.txt" "$WORK/gost_py.txt.sig" \
+      || fail "G7 rust verify-file python gost sig (направление Python → Rust)"
+    step "G8. Порча файла: Python-подпись перестаёт сходиться у Rust"
+    printf 'interop: ГОСТ-подпись файла из Python (изменено)\n' > "$WORK/gost_py.txt"
+    set +e
+    ESIGN_DATA_DIR="$GDATA" "$SIGN" verify-file "$WORK/gost_py.txt" "$WORK/gost_py.txt.sig" \
+      >/dev/null 2>&1
+    RC=$?
+    set -e
+    [ "$RC" -ne 0 ] || fail "G8 Rust принял испорченный файл с Python-подписью"
+    echo "  Rust: отказ (код $RC)"
+  fi
 }
 
 # Только ГОСТ-раздел — локальная проверка, когда нет pyHanko/Python-версии.

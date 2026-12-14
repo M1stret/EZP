@@ -671,6 +671,13 @@ fn cmd_generate(cfg: &Config, algo: &str) -> Result<u8, u8> {
     Ok(0)
 }
 
+/// Непустое значение поля DN: пустые строки в конфиге не должны попадать
+/// в сертификат (RSA-путь делает так же).
+fn non_empty(v: &str) -> Option<String> {
+    let t = v.trim();
+    (!t.is_empty()).then(|| t.to_string())
+}
+
 /// Генерация ключа и самоподписанного сертификата по ГОСТ Р 34.10-2012-256.
 ///
 /// Пароль не запрашивается: ключ УНЭП-класса хранится в файле `gost_key.der`
@@ -686,10 +693,16 @@ fn cmd_generate_gost(cfg: &Config) -> Result<u8, u8> {
         return Err(2);
     }
 
+    // Поля DN — те же, что в RSA-пути: C, ST, L, O, OU, CN (пустые пропускаются).
     let params = SelfSignedParams {
         common_name: cfg.common_name.clone(),
         days: cfg.valid_days as i64,
         serial: None,
+        country: non_empty(&cfg.country),
+        region: non_empty(&cfg.region),
+        city: non_empty(&cfg.city),
+        organization: non_empty(&cfg.organization),
+        unit: non_empty(&cfg.unit),
     };
 
     let identity = gost::generate_identity(&params).map_err(|e| {

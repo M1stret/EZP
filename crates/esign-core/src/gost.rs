@@ -37,7 +37,7 @@ use cms::signed_data::{
 use const_oid::db::rfc5280::{ID_CE_BASIC_CONSTRAINTS, ID_CE_KEY_USAGE};
 use const_oid::db::rfc5911::{ID_DATA, ID_SIGNED_DATA};
 use const_oid::ObjectIdentifier;
-use der::asn1::{Any, BitString, OctetString, SetOfVec, Utf8StringRef};
+use der::asn1::{Any, BitString, OctetString, PrintableStringRef, SetOfVec, Utf8StringRef};
 use der::flagset::FlagSet;
 use der::{Decode, Encode};
 use gost2012::{streebog256, CurveParams, PublicKey, SecretKey, GOST_256_PARAM_SET_A, SIGNATURE_LEN};
@@ -64,6 +64,16 @@ pub const OID_PARAM_SET_A: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.
 
 /// id-at-commonName (2.5.4.3).
 const OID_COMMON_NAME: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.5.4.3");
+/// id-at-countryName (2.5.4.6) — PrintableString из двух латинских букв.
+const OID_COUNTRY: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.5.4.6");
+/// id-at-stateOrProvinceName (2.5.4.8).
+const OID_STATE: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.5.4.8");
+/// id-at-localityName (2.5.4.7).
+const OID_LOCALITY: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.5.4.7");
+/// id-at-organizationName (2.5.4.10).
+const OID_ORGANIZATION: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.5.4.10");
+/// id-at-organizationalUnitName (2.5.4.11).
+const OID_ORGANIZATIONAL_UNIT: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.5.4.11");
 
 /// id-contentType (1.2.840.113549.1.9.3).
 const OID_CONTENT_TYPE: ObjectIdentifier =
@@ -83,6 +93,19 @@ fn cert_err<E: std::fmt::Display>(what: &str, e: E) -> CoreError {
 
 fn sign_err<E: std::fmt::Display>(what: &str, e: E) -> CoreError {
     CoreError::Sign(format!("{what}: {e}"))
+}
+
+/// Значение поля DN или `None`, если строка пустая/из пробелов.
+fn non_empty(v: &Option<String>) -> Option<&str> {
+    v.as_deref().map(str::trim).filter(|s| !s.is_empty())
+}
+
+/// RDN из одного атрибута (`AttributeTypeAndValue` в SET OF).
+fn single_rdn(oid: ObjectIdentifier, value: Any) -> Result<RelativeDistinguishedName> {
+    let atv = AttributeTypeAndValue { oid, value };
+    Ok(RelativeDistinguishedName(
+        SetOfVec::try_from(vec![atv]).map_err(|e| cert_err("RDN", e))?,
+    ))
 }
 
 /// `AlgorithmIdentifier` подписи: параметры **опущены** (RFC 9215 §2).
@@ -240,13 +263,28 @@ pub fn parse_pkcs8(der_bytes: &[u8]) -> Result<SecretKey> {
 }
 
 /// Параметры самоподписанного сертификата.
+///
+/// Набор полей DN — тот же, что в RSA-пути (`certgen`): владелец ГОСТ-сертификата
+/// не должен оказываться «безымянной организацией» только потому, что выбран
+/// другой алгоритм.
 pub struct SelfSignedParams {
-    /// Common Name (латиницей или по-русски — в UTF8String).
+    /// Common Name (латиницей или по-русски — в UTF8String). Обязателен.
     pub common_name: String,
     /// Срок действия, дней.
     pub days: i64,
     /// Серийный номер (big-endian, ≤20 байт). `None` — случайный.
     pub serial: Option<Vec<u8>>,
+    /// Страна (C): ровно две латинские буквы, кодируется PrintableString
+    /// (RFC 5280 §4.1.2.4).
+    pub country: Option<String>,
+    /// Регион/область (ST), UTF8String.
+    pub region: Option<String>,
+    /// Город (L), UTF8String.
+    pub city: Option<String>,
+    /// Организация (O), UTF8String.
+    pub organization: Option<String>,
+    /// Подразделение (OU), UTF8String.
+    pub unit: Option<String>,
 }
 
 impl SelfSignedParams {
@@ -255,6 +293,11 @@ impl SelfSignedParams {
             common_name: common_name.into(),
             days,
             serial: None,
+            country: None,
+            region: None,
+            city: None,
+            organization: None,
+            unit: None,
         }
     }
 }
@@ -282,16 +325,40 @@ pub fn self_signed_cert(
             "пустое имя владельца: задайте common_name в config.json",
         ));
     }
-    let cn_value = Utf8StringRef::new(&params.common_name)
-        .map_err(|e| cert_err("CN", e))?;
-    let cn = AttributeTypeAndValue {
-        oid: OID_COMMON_NAME,
-        value: Any::encode_from(&cn_value).map_err(|e| cert_err("CN", e))?,
-    };
-    let rdn = RelativeDistinguishedName(
-        SetOfVec::try_from(vec![cn]).map_err(|e| cert_err("RDN", e))?,
-    );
-    let subject = RdnSequence(vec![rdn]);
+
+    // Порядок RDN — как в RSA-пути: C, ST, L, O, OU, CN. Каждое значение —
+    // отдельный RDN (одноатрибутный), как принято в сертификатах.
+    let mut rdns: Vec<RelativeDistinguishedName> = Vec::new();
+
+    if let Some(country) = non_empty(&params.country) {
+        // RFC 5280 §4.1.2.4: C — PrintableString ровно из двух латинских букв.
+        if country.chars().count() != 2 || !country.chars().all(|c| c.is_ascii_alphabetic()) {
+            return Err(cert_err(
+                "C",
+                format!("<<{country}>>: страна кодируется двумя латинскими буквами (RFC 5280 §4.1.2.4)"),
+            ));
+        }
+        let value = PrintableStringRef::new(country).map_err(|e| cert_err("C", e))?;
+        rdns.push(single_rdn(
+            OID_COUNTRY,
+            Any::encode_from(&value).map_err(|e| cert_err("C", e))?,
+        )?);
+    }
+    for (oid, value) in [
+        (OID_STATE, non_empty(&params.region)),
+        (OID_LOCALITY, non_empty(&params.city)),
+        (OID_ORGANIZATION, non_empty(&params.organization)),
+        (OID_ORGANIZATIONAL_UNIT, non_empty(&params.unit)),
+        (OID_COMMON_NAME, Some(params.common_name.as_str())),
+    ] {
+        let Some(text) = value else { continue };
+        let utf8 = Utf8StringRef::new(text).map_err(|e| cert_err("DN", e))?;
+        rdns.push(single_rdn(
+            oid,
+            Any::encode_from(&utf8).map_err(|e| cert_err("DN", e))?,
+        )?);
+    }
+    let subject = RdnSequence(rdns);
 
     let serial = match &params.serial {
         Some(bytes) => SerialNumber::new(bytes).map_err(|e| cert_err("серийный номер", e))?,
@@ -745,12 +812,9 @@ mod tests {
     use gost2012::streebog256;
 
     fn identity(cn: &str) -> GostIdentity {
-        generate_identity(&SelfSignedParams {
-            common_name: cn.to_string(),
-            days: 30,
-            serial: Some(vec![0x2a, 0x7b, 0x01]),
-        })
-        .expect("идентичность создаётся")
+        let mut params = SelfSignedParams::new(cn, 30);
+        params.serial = Some(vec![0x2a, 0x7b, 0x01]);
+        generate_identity(&params).expect("идентичность создаётся")
     }
 
     #[test]
@@ -768,6 +832,70 @@ mod tests {
                 msg.contains("common_name"),
                 "сообщение не подсказывает, где задать имя: {msg}"
             );
+        }
+    }
+
+    #[test]
+    fn subject_has_same_fields_as_rsa_path() {
+        // DN ГОСТ-сертификата должен содержать те же поля, что и RSA-путь:
+        // раньше молча писался только CN, и организация/страна из config.json
+        // терялись.
+        let mut params = SelfSignedParams::new("Иванов Иван", 30);
+        params.country = Some("RU".to_string());
+        params.region = Some("Московская область".to_string());
+        params.city = Some("Москва".to_string());
+        params.organization = Some("ООО Ромашка".to_string());
+        params.unit = Some("Отдел ИТ".to_string());
+
+        let cert_der = generate_identity(&params).expect("сертификат создаётся").cert_der;
+        let cert = Certificate::from_der(&cert_der).expect("сертификат разбирается");
+        let subject = &cert.tbs_certificate.subject.0;
+
+        let pairs: Vec<(String, String)> = subject
+            .iter()
+            .map(|rdn| {
+                let atv = rdn.0.as_slice().first().expect("одноатрибутный RDN");
+                let value = atv.value.decode_as::<der::asn1::Any>().expect("Any");
+                let text = if let Ok(s) = value.decode_as::<Utf8StringRef<'_>>() {
+                    s.as_str().to_string()
+                } else {
+                    value
+                        .decode_as::<PrintableStringRef<'_>>()
+                        .expect("C — PrintableString")
+                        .as_str()
+                        .to_string()
+                };
+                (atv.oid.to_string(), text)
+            })
+            .collect();
+
+        // Порядок как в RSA-пути: C, ST, L, O, OU, CN.
+        let expected = [
+            ("2.5.4.6", "RU"),
+            ("2.5.4.8", "Московская область"),
+            ("2.5.4.7", "Москва"),
+            ("2.5.4.10", "ООО Ромашка"),
+            ("2.5.4.11", "Отдел ИТ"),
+            ("2.5.4.3", "Иванов Иван"),
+        ];
+        assert_eq!(pairs.len(), expected.len(), "лишние/недостающие поля DN: {pairs:?}");
+        for (got, want) in pairs.iter().zip(expected.iter()) {
+            assert_eq!((got.0.as_str(), got.1.as_str()), *want);
+        }
+
+        // Подпись сертификата по-прежнему сходится.
+        assert!(verify_self_signed(&cert_der).expect("проверка выполняется"));
+    }
+
+    #[test]
+    fn bad_country_code_is_rejected() {
+        // RFC 5280 §4.1.2.4: C — две латинские буквы. «Россия» или «RUS»
+        // не должны молча попасть в сертификат.
+        for bad in ["Россия", "RUS", "R1"] {
+            let mut params = SelfSignedParams::new("Тест", 30);
+            params.country = Some(bad.to_string());
+            let err = generate_identity(&params).err().expect("ошибка ожидалась");
+            assert!(err.to_string().contains("C"), "сообщение без указания на поле C: {err}");
         }
     }
 

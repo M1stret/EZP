@@ -1,6 +1,6 @@
 # Итоговый отчёт: Задача 1 (ГОСТ Р 34.10-2012) и Задача 2 (интероп Rust ↔ Python)
 
-Дата: 2026-12-14. Версия: **v0.1.3**. Ветка `main` = тег `v0.1.3`.
+Дата: 2026-12-14. Версия: **v0.1.4**. Ветка `main` = тег `v0.1.4`.
 
 Подробные отчёты: [`ZADACHA1_GOST.md`](ZADACHA1_GOST.md) (примитивы, PKIX/CMS, ветки
 `pdf_signer`, CLI) и [`ZADACHA2_INTEROP.md`](ZADACHA2_INTEROP.md) (стенд интеропа,
@@ -85,7 +85,7 @@
 |---|---|---|
 | α читался как big-endian | `openssl verify -check_ss_sig` и `openssl cms -verify` → `signature mismatch` (`gost_ec_sign.c:597`); подпись не принимал ни один CryptoPro-совместимый стек | `digest_to_e` → `from_bytes_le`; KAT §7 и E2E-KAT переведены на LE; адаптер для `gostcrypto` (`ZADACHA2_INTEROP.md` §10–11) |
 | ГОСТ-сертификат с пустым CN | `common_name` из `config.json` мог быть пустым → `CN=` с пустым значением | пустой/пробельный CN отвергается в `self_signed_cert`, CLI отвечает кодом 2 с подсказкой |
-| ГОСТ-сертификат содержал только CN | организация, страна, регион, город из `config.json` молча игнорировались (в RSA-пути они попадают в DN) | DN собирается из тех же полей, что и в RSA-пути (`C, ST, L, O, OU, CN`) |
+| ГОСТ-сертификат содержал только CN | организация, страна, регион, город из `config.json` молча игнорировались (в RSA-пути они попадают в DN) | DN собирается из тех же полей, что и в RSA-пути (`C, ST, L, O, OU, CN`); C — PrintableString с проверкой (RFC 5280 §4.1.2.4) |
 | Мьютекс каталога данных в тестах | `ESIGN_DATA_DIR` — переменная процесса, параллельные тесты мешали друг другу | `DATA_DIR_LOCK` в `gost_pdf.rs` |
 | Сборка `gost-engine` в CI | `no such engine`: `$GITHUB_ENV` действует только для последующих шагов | `OPENSSL_ENGINES=…` задаётся явно в том же шаге |
 | Арбитраж обрывался на первой ошибке | неудача по α скрывала проверки `.sig` и PDF | каждая проверка независима, `[ok]`/`[FAIL]` + сводка |
@@ -101,7 +101,7 @@
 
 Оба запускаются на `push` в `main`, на PR и (Windows) на теги `v*`.
 
-Релиз **v0.1.3**: `ESign-portable-windows-x64.zip` (13.1 МБ: `ESign.exe`, `esign-cli.exe`,
+Релизы **v0.1.3** и **v0.1.4**: `ESign-portable-windows-x64.zip` (13.1 МБ: `ESign.exe`, `esign-cli.exe`,
 `portable.txt`, `README_PORTABLE.txt`) + `checksums.txt`; SHA-256 архива сверен вручную.
 
 ---

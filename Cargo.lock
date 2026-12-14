@@ -870,7 +870,7 @@ checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
 
 [[package]]
 name = "esign-cli"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "chrono",
  "clap",
@@ -882,7 +882,7 @@ dependencies = [
 
 [[package]]
 name = "esign-core"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "chrono",
  "cms",
@@ -919,7 +919,7 @@ dependencies = [
 
 [[package]]
 name = "esign-pdf"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "ab_glyph",
  "chrono",
@@ -1084,7 +1084,7 @@ dependencies = [
 
 [[package]]
 name = "gost2012"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "num-bigint",
  "rand_core 0.6.4",

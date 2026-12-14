@@ -9,7 +9,7 @@
 | 1 | примитивы `crates/gost2012`, α = BE, E2E-KAT, roundtrip | **готово** | `cargo test -p gost2012` → **7 passed + 1 doctest** |
 | 2 | ГОСТ PKIX/CMS в `esign-core` (SPKI, PKCS#8, сертификат, CMS) | **готово** | `cargo test -p esign-core --lib gost::` → **6 passed** (настоящий крейт, не стенд) |
 | 3 | ветки ГОСТ в `pdf_signer`, включая `trust.rs::verify_signature`, **и подпись PDF ГОСТ-ключом** | **готово** | `cargo test --lib gost` в `pdf_signer` → **3 passed**; `cargo test -p esign-pdf --test gost_pdf` → **2 passed**; §6 |
-| 4 | CLI `--algo gost2012-256` (generate и sign) | **готово** | `cargo build -p esign-cli` → Finished, EXIT=0; живой прогон `generate → sign → verify` → `ИТОГ: OK` |
+| 4 | CLI `--algo gost2012-256` (generate, sign, sign-file) | **готово** | `cargo build -p esign-cli` → Finished, EXIT=0; живой прогон `generate → sign → verify` → `ИТОГ: OK`, `sign-file → verify-file` → `OK` |
 | 5 | этот отчёт | готово | — |
 
 Пункт 3 закрыт целиком: и проверка/доверие (`pdf_signer`), и **подписание**
@@ -225,7 +225,9 @@ esign verify demo_signed.pdf
 Ограничения ветки, которые надо знать:
 * пароль не спрашивается — ключ защищён только правами доступа к файлу;
 * PKCS#12 для ГОСТ не пишется, закрытый ключ — только PKCS#8 DER;
-* подписание PDF ГОСТ-ключом подключено (`esign sign … --algo gost2012-256`, §6.2).
+* подписание PDF ГОСТ-ключом подключено (`esign sign … --algo gost2012-256`, §6.2),
+  отсоединённая подпись — тоже (`esign sign-file … --algo gost2012-256` → `.sig`,
+  `esign verify-file` понимает ГОСТ-подпись автоматически).
 
 ## 6. Ветки ГОСТ в `pdf_signer` (§3 задания)
 
@@ -361,21 +363,19 @@ cd /home/user/glue_probe && cargo test        # 5 passed
 `third_party/pdf_signer/{Cargo.toml,Cargo.lock,src/crypto.rs,src/trust.rs,PATCHES.md}`,
 `docs/ZADACHA1_GOST.md`. Push не выполнялся, коммита тоже нет.
 
-## 10. Задел под ЗАДАЧУ 2 (файлы прочитаны, работа не начиналась)
+## 10. ЗАДАЧА 2 (интероп) — начата и закрыта по ГОСТ-части
 
-`tests/interop/{interop.py,run_interop.sh}` и `.github/workflows/build-windows.yml`
-прочитаны — без этого ЗАДАЧУ 2 начинать было нельзя. Факты, которые повлияют на неё:
+Файлы `tests/interop/{interop.py,run_interop.sh}` и
+`.github/workflows/build-windows.yml` прочитаны ещё до начала работы; выводы,
+которые повлияли на ЗАДАЧУ 2:
 
-* CI выполняет `cargo test --locked`. Значит обновлённый `Cargo.lock` (добавлены
-  `gost2012` и его зависимости: `num-bigint`, `streebog`, `rand_core`, `zeroize`)
-  **обязан** попасть в коммит, иначе job упадёт на `--locked`;
-* шаг интеропа делает `git archive 69f7196 esign | tar -x` — коммит в репозитории
-  есть, каталог `esign/` (Python-версия) в нём присутствует, схема рабочая;
-* интероп гоняется через **pyHanko** (`pip install pyhanko cryptography`), а pyHanko
-  ГОСТ Р 34.10-2012 **не поддерживает**. Поэтому для ГОСТ-подписи интероп нужно
-  определять отдельно: проверка «сам себя» (Rust → Rust), сверка с эталонными KAT
-  из RFC и, если понадобится внешний арбитр, — сборка с `openssl` + gost-engine
-  как отдельный необязательный job (в CI сейчас его нет);
-* `run_interop.sh` принимает путь к бинарю: локально по умолчанию
-  `target/debug/esign`, в CI — `target/release/esign.exe`. Новый шаг «ГОСТ» логично
-  добавить туда же отдельным блоком, не ломая существующие A–F.
+* CI выполняет `cargo test --locked` → обновлённый `Cargo.lock` (`gost2012`,
+  `num-bigint`, `streebog`, `zeroize`, `rand_core`) попал в коммит;
+* интероп гоняется через **pyHanko**, а он ГОСТ Р 34.10-2012 не поддерживает →
+  арбитром для ГОСТ стала независимая реализация примитивов (`gostcrypto`), а
+  шаги добавлены в `run_interop.sh` отдельным разделом G, не ломая A–F;
+* `run_interop.sh` принимает путь к бинарю (локально `target/debug/esign`,
+  в CI — `target/release/esign.exe`) — раздел G использует тот же параметр.
+
+Подробности, результаты прогонов и найденные различия форматов (`s‖r` против
+`r‖s`, `LE(x)‖LE(y)` против `BE(x)‖BE(y)`) — в `docs/ZADACHA2_INTEROP.md`.

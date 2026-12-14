@@ -97,6 +97,7 @@
 | Workflow | Где | Что гоняет |
 |---|---|---|
 | `build-windows.yml` | `windows-latest` | сборка CLI и GUI (Tauri 2), Rust-тесты, интероп Rust ↔ Python (раздел G), артефакты, для тегов — portable zip, `checksums.txt` и GitHub Release |
+| `lint.yml` | `ubuntu-latest` | `cargo fmt --check` и `cargo clippy -D warnings` по workspace + clippy по lib vendored `pdf_signer` |
 | `gost-interop.yml` | `ubuntu-latest` | сборка `gost-engine` из зафиксированного коммита, наши ГОСТ-тесты, раздел G, третий арбитр: сертификат, Стрибог, подпись сертификата, `.sig` и PDF по `/ByteRange` |
 
 Оба запускаются на `push` в `main`, на PR и (Windows) на теги `v*`.
@@ -167,4 +168,4 @@ openssl cms -verify -engine gost -binary -inform DER -in any.bin.sig -content an
 3. PAdES с меткой времени для ГОСТ (TSA-запрос по RFC 3161 для Стрибога).
 4. Проверка ГОСТ-подписи с **реальным** сертификатом тестового УЦ (не только
    самоподписанным) — доверие через цепочку, а не по отпечатку.
-5. `cargo clippy` в CI (в песочнице недоступен) и `cargo deny` для зависимостей.
+5. `cargo deny` для зависимостей (clippy и `cargo fmt --check` уже в CI — `lint.yml`).

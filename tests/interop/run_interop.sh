@@ -10,6 +10,11 @@
 #   C. Rust проверяет demo_signed_pyhanko.pdf из репозитория (подписан Python-версией).
 #   D. Иностранные подписи pyHanko: SHA-1 (legacy) и RSASSA-PSS.
 #   F. ECDSA P-256: Python создаёт EC-приложение → подписывает .sig и PDF → Rust проверяет.
+#   G. ГОСТ Р 34.10-2012-256: Rust подписывает PDF ГОСТ-ключом → независимая
+#      проверка gostcrypto (Python): ОИДы, Стрибог-256 по байтовому диапазону,
+#      подпись по signedAttrs, доверие. pyHanko ГОСТ не умеет, поэтому арбитр —
+#      gostcrypto, отдельная реализация ГОСТ 34.10-2012/34.11-2012.
+#      Только этот раздел: ESIGN_INTEROP_ONLY=gost bash tests/interop/run_interop.sh …
 # Ничего в репозитории не меняется: все файлы — во временном каталоге.
 set -euo pipefail
 
@@ -32,6 +37,78 @@ mkdir -p "$ESIGN_DATA_DIR"
 
 step() { printf '\n\033[1;34m== %s\033[0m\n' "$*"; }
 fail() { printf '\033[1;31mИНТЕРОП: ПРОВАЛЕНО на шаге: %s\033[0m\n' "$*"; exit 1; }
+
+# ---------------------------------------------------------------- G. ГОСТ
+# pyHanko ГОСТ не поддерживает, поэтому «чужая» сторона — gostcrypto.
+# Проверяется вся цепочка: ОИДы и отсутствие parameters (RFC 9215 §2, §3),
+# Стрибог-256 по подписанному байтовому диапазону, подпись по DER signedAttrs
+# и доверие по cert.pem. Криптография на стороне Python — своя, не из Rust.
+section_g() {
+  local GDATA="$WORK/gostdata"
+  mkdir -p "$GDATA/cert"
+
+  step "G1. Rust: generate --algo gost2012-256 (ключ + самоподписанный сертификат)"
+  cat > "$GDATA/config.json" <<EOF
+{"common_name": "Тестов Тест Тестович (ГОСТ)", "organization": "ООО «Тест»",
+ "country": "RU", "valid_days": 365, "output_dir": "cert", "tsa_url": "",
+ "pades_lta": false, "invisible_signature": false, "docmdp_no_changes": true}
+EOF
+  ESIGN_DATA_DIR="$GDATA" "$SIGN" generate --algo gost2012-256 || fail "G1 rust generate gost"
+  for f in gost_key.der gost_cert.der cert.pem; do
+    [ -s "$GDATA/cert/$f" ] || fail "G1 нет файла cert/$f"
+  done
+  echo "  ключ, сертификат и cert.pem (корень доверия) на месте"
+
+  step "G2. Rust: sign --algo gost2012-256 → Rust: verify"
+  ESIGN_DATA_DIR="$GDATA" "$SIGN" sign "$HERE/demo.pdf" "$WORK/gost_signed.pdf" \
+    --algo gost2012-256 --invisible || fail "G2 rust sign gost"
+  ESIGN_DATA_DIR="$GDATA" "$SIGN" verify "$WORK/gost_signed.pdf" || fail "G2 rust self-verify gost"
+
+  step "G3. Python (gostcrypto): независимая проверка ГОСТ-подписи PDF"
+  set +e
+  $PY verify-gost-pdf "$WORK/gost_signed.pdf" "$GDATA"
+  RC=$?
+  set -e
+  if [ "$RC" -eq 3 ]; then
+    echo "  (G3 пропущен: gostcrypto не установлен — pip install gostcrypto)"
+  elif [ "$RC" -ne 0 ]; then
+    fail "G3 python verify-gost-pdf"
+  fi
+
+  step "G4. Порча подписанного файла: обе стороны обязаны это увидеть"
+  cp "$WORK/gost_signed.pdf" "$WORK/gost_broken.pdf"
+  # Портим содержимое документа, а не контейнер подписи: берём первый байтовый
+  # диапазон /ByteRange и меняем байт в его середине. Иначе испортился бы сам
+  # CMS в /Contents и проверка отказала бы «по синтаксису», а не по хэшу.
+  "$PYTHON" - "$WORK/gost_broken.pdf" <<'PYEOF'
+import re
+import sys
+from pathlib import Path
+p = Path(sys.argv[1])
+b = bytearray(p.read_bytes())
+m = re.search(rb"/ByteRange\s*\[\s*(\d+)\s+(\d+)", b)
+start, length = int(m.group(1)), int(m.group(2))
+b[start + length // 2] ^= 0xFF
+p.write_bytes(bytes(b))
+PYEOF
+  set +e
+  ESIGN_DATA_DIR="$GDATA" "$SIGN" verify "$WORK/gost_broken.pdf" >"$WORK/g4_rust.log" 2>&1
+  RUST_RC=$?
+  PYOUT=$($PY verify-gost-pdf "$WORK/gost_broken.pdf" "$GDATA" 2>&1)
+  PY_RC=$?
+  set -e
+  [ "$RUST_RC" -ne 0 ] || fail "G4 Rust признал испорченный ГОСТ-PDF корректным"
+  # Для Python требуется именно «проверка не прошла» (код 2), а не сбой скрипта (1).
+  [ "$PY_RC" -eq 2 ] || fail "G4 Python не выдал GOST_PDF_FAIL (код $PY_RC): $PYOUT"
+  printf '%s\n' "$PYOUT" | grep -E 'ПЛОХО' | sed 's/^/    /' || true
+  echo "  Rust: отказ (код $RUST_RC), Python: GOST_PDF_FAIL — обе стороны видят порчу"
+}
+
+# Только ГОСТ-раздел — локальная проверка, когда нет pyHanko/Python-версии.
+if [ "${ESIGN_INTEROP_ONLY:-}" = "gost" ]; then
+  section_g
+  exit 0
+fi
 
 # ---------------------------------------------------------------- A. Rust → Python
 step "A1. Rust: generate (RSA-3072, PKCS#12 PBES2/AES-256, 400k итераций)"

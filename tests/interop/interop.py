@@ -7,12 +7,15 @@
     python3 interop.py sign-pdf    <in.pdf> <out.pdf> <data_dir> <password>
     python3 interop.py sign-file   <file> <data_dir> <password>
     python3 interop.py gen-ec      <data_dir> <password>   # EC P-256 приложение: cert/cert.pem + cert.pfx
+    python3 interop.py verify-gost-pdf <pdf> <data_dir>    # ГОСТ-подпись PDF (gostcrypto, независимо)
 
 `data_dir` — каталог с cert/cert.pem, cert/cert.pfx и trust/*.pem
 (тот же формат, что у Python-версии и у Rust-версии).
 """
+import binascii
 import hashlib
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -168,6 +171,137 @@ def cmd_gen_ec(data_dir: Path, password: str) -> int:
     return 0
 
 
+# ---------------------------------------------------------------- ГОСТ
+# pyHanko ГОСТ Р 34.10-2012 не умеет, поэтому независимую проверку делает
+# gostcrypto — отдельная реализация ГОСТ 34.10-2012 и ГОСТ 34.11-2012 на Python.
+# Это и есть «внешний арбитр»: ни одна строка криптографии не взята из Rust-кода.
+GOST_SIG_OID = "1.2.643.7.1.1.3.2"     # id-tc26-signwithdigest-gost3410-12-256
+GOST_DIGEST_OID = "1.2.643.7.1.1.2.2"  # id-tc26-gost3411-12-256
+
+
+def _pdf_signature_blob(pdf_bytes: bytes):
+    """(CMS DER, подписанные байты) первой подписи PDF: /ByteRange + /Contents."""
+    m = re.search(rb"/ByteRange\s*\[\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s*\]", pdf_bytes)
+    if not m:
+        raise ValueError("в PDF нет /ByteRange — подписи нет")
+    a, b, c, d = (int(x) for x in m.groups())
+    m2 = re.search(rb"/Contents\s*<([0-9A-Fa-f\s]+)>", pdf_bytes)
+    if not m2:
+        raise ValueError("в PDF нет /Contents")
+    der = binascii.unhexlify(re.sub(rb"\s+", b"", m2.group(1)))
+    return der, pdf_bytes[a:a + b] + pdf_bytes[c:c + d]
+
+
+def _gost_marker():
+    # BIT STRING(0x43) из 0 неиспользуемых бит + OCTET STRING(0x40) = ключ 64 байта
+    return b"\x03\x43\x00\x04\x40"
+
+
+def _gost_public_key(cert_der: bytes) -> bytes:
+    """Открытый ключ из сертификата в порядке, который ждёт gostcrypto.
+
+    RFC 9215 §4.3: в SPKI лежит OCTET STRING(64) = LE(x)‖LE(y).
+    gostcrypto же принимает BE(x)‖BE(y) — поэтому каждый из двух по 32 байта
+    разворачиваем отдельно (не «весь буфер целиком»: иначе x и y поменяются
+    местами).
+    """
+    i = cert_der.find(_gost_marker())
+    if i < 0:
+        raise ValueError("в сертификате нет ГОСТ-ключа (OCTET STRING(64))")
+    le = cert_der[i + 5:i + 5 + 64]
+    if len(le) != 64:
+        raise ValueError("обрезанный открытый ключ")
+    return le[:32][::-1] + le[32:][::-1]
+
+
+def _trust_fingerprints(data_dir: Path):
+    """SHA-256 (hex, верхний регистр) доверенных сертификатов — как в verify-sig."""
+    from asn1crypto import pem as apem
+
+    out = []
+    for pemf in [cert_dir(data_dir) / "cert.pem", *sorted((data_dir / "trust").glob("*.pem"))]:
+        if not pemf.exists():
+            continue
+        try:
+            blocks = list(apem.unarmor(pemf.read_bytes(), multiple=True))
+        except ValueError:
+            continue  # не PEM — пропускаем, как и verify-sig
+        for _kind, _headers, der in blocks:
+            out.append(hashlib.sha256(der).hexdigest().upper())
+    return out
+
+
+def cmd_verify_gost_pdf(pdf: Path, data_dir: Path) -> int:
+    """Проверить ГОСТ-подпись PDF независимой реализацией (gostcrypto)."""
+    try:
+        from gostcrypto import gosthash
+        from gostcrypto.gostsignature import CURVES_R_1323565_1_024_2019, MODE_256, new
+    except ImportError:
+        print("GOST_SKIP: gostcrypto не установлен (pip install gostcrypto)")
+        return 3
+    from asn1crypto import cms as acms
+
+    curve = CURVES_R_1323565_1_024_2019["id-tc26-gost-3410-2012-256-paramSetA"]
+    ok = True
+
+    def check(name, cond, extra=""):
+        nonlocal ok
+        ok = ok and bool(cond)
+        print(f"  [{'ok' if cond else 'ПЛОХО'}] {name}{(': ' + extra) if extra else ''}")
+
+    try:
+        cms_der, signed = _pdf_signature_blob(pdf.read_bytes())
+        sd = acms.ContentInfo.load(cms_der)["content"]
+        si = sd["signer_infos"][0]
+    except Exception as e:  # noqa: BLE001
+        print(f"  ПЛОХО: CMS не разбирается: {e}")
+        print("GOST_PDF_FAIL")
+        return 2
+
+    digest_alg = si["digest_algorithm"]
+    sig_alg = si["signature_algorithm"]
+    check("digestAlgorithm = Стрибог-256", digest_alg["algorithm"].native == GOST_DIGEST_OID)
+    check("у digestAlgorithm нет parameters", digest_alg["parameters"].native is None)
+    check("signatureAlgorithm = ГОСТ Р 34.10-2012-256", sig_alg["algorithm"].native == GOST_SIG_OID)
+    check("у signatureAlgorithm нет parameters", sig_alg["parameters"].native is None)
+    check("подпись 64 байта (RFC 9215 §2)", len(si["signature"].native) == 64)
+
+    attrs = si["signed_attrs"]
+    types = [a["type"].native for a in attrs]
+    check("есть signedAttrs с messageDigest", "message_digest" in types, ", ".join(types))
+    attrs_der = attrs.dump()
+    if attrs_der[0] == 0xA0:  # [0] IMPLICIT → SET OF, по которому считалась подпись
+        attrs_der = b"\x31" + attrs_der[1:]
+
+    message_digest = [a for a in attrs if a["type"].native == "message_digest"][0]["values"][0].native
+    real_digest = bytes(gosthash.new("streebog256", data=signed).digest())
+    check("Стрибог-256 подписанных байтов PDF = messageDigest", real_digest == message_digest,
+          binascii.hexlify(real_digest).decode())
+
+    cert_der = sd["certificates"][0].chosen.dump()
+    pub = _gost_public_key(cert_der)
+    digest_attrs = bytes(gosthash.new("streebog256", data=attrs_der).digest())
+    signature = si["signature"].native
+    # RFC 9215 §2: первые 32 байта — BE(s), вторые — BE(r).
+    # gostcrypto ждёт r‖s, поэтому половины меняются местами.
+    sig_for_gostcrypto = signature[32:] + signature[:32]
+    try:
+        verified = new(MODE_256, curve).verify(pub, digest_attrs, bytearray(sig_for_gostcrypto))
+    except Exception as e:  # noqa: BLE001
+        verified = False
+        print(f"    (gostcrypto: {e})")
+    check("подпись по signedAttrs верна (ГОСТ 34.10-2012)", verified)
+
+    fp = hashlib.sha256(cert_der).hexdigest().upper()
+    trusted = fp in _trust_fingerprints(data_dir)
+    print(f"  подписант (SHA-256 сертификата): {fp[:32]}…")
+    print(f"  доверие: {'да' if trusted else 'НЕТ'} (cert.pem + trust/*.pem)")
+    ok = ok and trusted
+
+    print("GOST_PDF_OK" if ok else "GOST_PDF_FAIL")
+    return 0 if ok else 2
+
+
 def cmd_sign_pdf(src: Path, dst: Path, data_dir: Path, password: str) -> int:
     from pyhanko.pdf_utils.incremental_writer import IncrementalPdfFileWriter
     from pyhanko.sign import signers
@@ -247,6 +381,8 @@ def main(argv):
         return cmd_sign_file(Path(args[0]), Path(args[1]), args[2])
     if cmd == "gen-ec" and len(args) == 2:
         return cmd_gen_ec(Path(args[0]), args[1])
+    if cmd == "verify-gost-pdf" and len(args) == 2:
+        return cmd_verify_gost_pdf(Path(args[0]), Path(args[1]))
     print("неверные аргументы\n" + __doc__)
     return 1
 

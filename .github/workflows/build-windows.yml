@@ -44,9 +44,11 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Python dependencies (pyHanko)
+      - name: Python dependencies (pyHanko + gostcrypto)
         shell: bash
-        run: python -m pip install --quiet pyhanko cryptography
+        # gostcrypto — независимая реализация ГОСТ 34.10-2012 / ГОСТ 34.11-2012:
+        # pyHanko ГОСТ не умеет, поэтому ГОСТ-подпись проверяет он (раздел G интеропа).
+        run: python -m pip install --quiet pyhanko cryptography gostcrypto
 
       - name: Extract Python version from git history (for interop)
         shell: bash
@@ -56,7 +58,7 @@ jobs:
           git archive 69f7196 esign | tar -x -C "$PYAPP"
           echo "PYAPP=$PYAPP" >> "$GITHUB_ENV"
 
-      - name: Interop Rust ↔ Python
+      - name: Interop Rust ↔ Python (+ ГОСТ, раздел G)
         shell: bash
         run: bash tests/interop/run_interop.sh "$(cygpath -u "$GITHUB_WORKSPACE")/target/release/esign.exe" "$PYAPP/esign"
 

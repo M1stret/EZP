@@ -19,7 +19,10 @@ struct LockedBuf {
 
 impl LockedBuf {
     fn new(data: Vec<u8>) -> Self {
-        let mut buf = LockedBuf { data, locked: false };
+        let mut buf = LockedBuf {
+            data,
+            locked: false,
+        };
         buf.lock();
         buf
     }

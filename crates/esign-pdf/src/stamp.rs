@@ -2,8 +2,10 @@
 //! отрисованная в PNG: кириллический текст, QR-код слева, цветная рамка.
 //!
 //! Почему PNG, а не встроенный `Appearance.text` в pdf_signer:
-//!  * pdf_signer кодирует текст в WinAnsi — кириллица превращается в «?»;
-//!  * у него нет настройки цвета текста/рамки (в Python — `stamp_color`).
+//!
+//!   * pdf_signer кодирует текст в WinAnsi — кириллица превращается в «?»;
+//!   * у него нет настройки цвета текста/рамки (в Python — `stamp_color`).
+//!
 //! Поэтому весь штамп рисуется здесь (ab_glyph + qrcode) и вставляется одной
 //! картинкой: та же геометрия (поля 9/5/5/5 pt, рамка 1 pt, размер/интерлиньяж
 //! из конфига), те же цвета, тот же текст.
@@ -12,7 +14,7 @@
 //! игнорирует): выбор строк штампа, свободный текст, логотип PNG одним цветом
 //! (цветом текста), страница штампа, автоматическая высота, перенос строк.
 
-use ab_glyph::{Font, FontRef, PxScale, ScaleFont, point};
+use ab_glyph::{point, Font, FontRef, PxScale, ScaleFont};
 use esign_core::config::Config;
 use std::path::Path;
 
@@ -88,7 +90,10 @@ pub fn compose_lines(cfg: &Config, fp_grouped: &str) -> Vec<String> {
             }
             if cfg.stamp_show_serial && !info.serial_hex.is_empty() {
                 let s = &info.serial_hex;
-                v.push(format!("Сертификат № {}", if s.len() > 16 { &s[s.len() - 16..] } else { s }));
+                v.push(format!(
+                    "Сертификат № {}",
+                    if s.len() > 16 { &s[s.len() - 16..] } else { s }
+                ));
             }
         }
     }
@@ -132,7 +137,11 @@ pub fn qr_url_for(cfg: &Config, fp: &str) -> Option<String> {
     if cfg.verify_url.trim().is_empty() || fp.is_empty() {
         return None;
     }
-    Some(format!("{}#{}", cfg.verify_url.trim().trim_end_matches('/'), fp))
+    Some(format!(
+        "{}#{}",
+        cfg.verify_url.trim().trim_end_matches('/'),
+        fp
+    ))
 }
 
 /// Номер страницы для штампа (1-based) по `stamp_page`: 0 — первая,
@@ -144,11 +153,21 @@ pub fn page_number(cfg: &Config, total_pages: usize) -> Result<usize, String> {
     }
     let p = cfg.stamp_page;
     if p < -1 {
-        return Err(format!("stamp_page: ожидается 0 (первая), -1 (последняя) или номер страницы, получено {p}"));
+        return Err(format!(
+            "stamp_page: ожидается 0 (первая), -1 (последняя) или номер страницы, получено {p}"
+        ));
     }
-    let idx = if p == -1 { n } else if p == 0 { 1 } else { p as usize };
+    let idx = if p == -1 {
+        n
+    } else if p == 0 {
+        1
+    } else {
+        p as usize
+    };
     if idx > n {
-        return Err(format!("в документе {n} стр., а штамп назначен на стр. {idx}"));
+        return Err(format!(
+            "в документе {n} стр., а штамп назначен на стр. {idx}"
+        ));
     }
     Ok(idx)
 }
@@ -285,7 +304,9 @@ fn load_ink_mask(path: &Path) -> Result<InkMask, String> {
     for y in 0..h {
         for x in 0..w {
             let p = px(x, y);
-            let d = (0..3).map(|k| (p[k] - refc[k]).abs()).fold(0.0f32, f32::max);
+            let d = (0..3)
+                .map(|k| (p[k] - refc[k]).abs())
+                .fold(0.0f32, f32::max);
             let a = if has_alpha { p[3] } else { 1.0 };
             let v = (a * d).min(1.0);
             ink.push(if v < 0.04 { 0.0 } else { v });
@@ -296,15 +317,20 @@ fn load_ink_mask(path: &Path) -> Result<InkMask, String> {
 
 /// Декодировать PNG в 8-битные Gray/GrayA/RGB/RGBA (палитра и tRNS разворачиваются).
 fn decode_png(path: &Path) -> Result<(usize, usize, usize, Vec<u8>), String> {
-    let file = std::fs::File::open(path).map_err(|e| format!("логотип: не открыть {}: {e}", path.display()))?;
+    let file = std::fs::File::open(path)
+        .map_err(|e| format!("логотип: не открыть {}: {e}", path.display()))?;
     let mut decoder = png::Decoder::new(std::io::BufReader::new(file));
     decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
     let mut reader = decoder
         .read_info()
         .map_err(|e| format!("логотип PNG: {e}"))?;
-    let size = reader.output_buffer_size().ok_or("логотип PNG слишком большой")?;
+    let size = reader
+        .output_buffer_size()
+        .ok_or("логотип PNG слишком большой")?;
     let mut buf = vec![0u8; size];
-    let info = reader.next_frame(&mut buf).map_err(|e| format!("логотип PNG: {e}"))?;
+    let info = reader
+        .next_frame(&mut buf)
+        .map_err(|e| format!("логотип PNG: {e}"))?;
     let ch = match reader.output_color_type().0 {
         png::ColorType::Grayscale => 1,
         png::ColorType::GrayscaleAlpha => 2,
@@ -342,6 +368,10 @@ fn blend(canvas: &mut [u8], cw: u32, ch: u32, x: i32, y: i32, a: f32, color: [u8
 }
 
 /// Нарисовать маску в высоту `th` px (ширина — по пропорции) цветом `color`.
+///
+/// Аргументы — координаты и размеры: сворачивать их в структуру пришлось бы
+/// в каждом вызове, а вызывается функция из одного места.
+#[allow(clippy::too_many_arguments)]
 fn draw_mask(
     canvas: &mut [u8],
     cw: u32,
@@ -375,7 +405,7 @@ struct Layout {
     h: u32,
     bw: u32,
     qr: Option<(u32, u32, u32, u32, qrcode::QrCode)>, // x, y, side, module, code
-    logo: Option<(u32, u32, u32, InkMask)>,            // x, y, h, mask
+    logo: Option<(u32, u32, u32, InkMask)>,           // x, y, h, mask
     text_x: f32,
     text_top: f32, // верхняя граница текстового блока (абсолютная)
     lines: Vec<String>,
@@ -384,8 +414,17 @@ struct Layout {
 }
 
 /// Многострочный блок текста: перенос по словам + высота в пикселях.
-fn text_block(font: &FontRef, fs_pt: f32, lead_pt: f32, text: &str, col_w: f32) -> (Vec<String>, f32) {
-    let px = PxScale { x: fs_pt * SCALE, y: fs_pt * SCALE };
+fn text_block(
+    font: &FontRef,
+    fs_pt: f32,
+    lead_pt: f32,
+    text: &str,
+    col_w: f32,
+) -> (Vec<String>, f32) {
+    let px = PxScale {
+        x: fs_pt * SCALE,
+        y: fs_pt * SCALE,
+    };
     let mut lines = Vec::new();
     for line in text.lines() {
         lines.extend(wrap_line(font, px, line, col_w));
@@ -452,13 +491,27 @@ fn place(
         let total = lw + gap + qw;
         let mut x = inner_x + ((inner_w - total).max(0.0)) / 2.0;
         let logo_rel_y = logo.as_ref().map(|l| (row_h - l.lh) / 2.0).unwrap_or(0.0);
-        let qr_rel_y = qr.as_ref().map(|q| (row_h - q.side as f32) / 2.0).unwrap_or(0.0);
+        let qr_rel_y = qr
+            .as_ref()
+            .map(|q| (row_h - q.side as f32) / 2.0)
+            .unwrap_or(0.0);
         let logo_x = x as u32;
         if let Some(l) = &logo {
             x += l.lw + gap;
         }
         let qr_x = x as u32;
-        Placement { stacked: true, text_x: inner_x, col_w: inner_w, row_h, qr, logo, qr_x, logo_x, logo_rel_y, qr_rel_y }
+        Placement {
+            stacked: true,
+            text_x: inner_x,
+            col_w: inner_w,
+            row_h,
+            qr,
+            logo,
+            qr_x,
+            logo_x,
+            logo_rel_y,
+            qr_rel_y,
+        }
     } else {
         let mut tx = inner_x;
         let qr_x = tx as u32;
@@ -541,19 +594,34 @@ fn eval_layout(
         let side = module * *total;
         if side as f32 > cap {
             let m = ((cap / *total as f32).floor() as u32).max(1);
-            ScaledQr { module: m, side: m * *total }
+            ScaledQr {
+                module: m,
+                side: m * *total,
+            }
         } else {
             ScaledQr { module, side }
         }
     });
     let logo = logo_base_lh.map(|lh0| {
         let lh = (lh0 * f).clamp(6.0 * scale, cap_h);
-        ScaledLogo { lw: (lh * logo_ratio).max(1.0), lh }
+        ScaledLogo {
+            lw: (lh * logo_ratio).max(1.0),
+            lh,
+        }
     });
 
     // Выбор режима делается снаружи через `mode_stacked`; здесь — оценка колонки.
     let longest = base_longest * f;
-    let placement = place(mode_stacked, inner_x, max_x, inner_w, cap_h, qr, logo, logo_ratio);
+    let placement = place(
+        mode_stacked,
+        inner_x,
+        max_x,
+        inner_w,
+        cap_h,
+        qr,
+        logo,
+        logo_ratio,
+    );
     let (lines, text_h) = text_block(font, fs, lead, text, placement.col_w);
     let longest_ok = longest <= placement.col_w + 1.0;
     let has_items = placement.qr.is_some() || placement.logo.is_some();
@@ -563,7 +631,15 @@ fn eval_layout(
         0.0
     };
     let needed = (M_TOP + M_BOTTOM) * scale + 2.0 * scale + row_extra + text_h + 2.0 * scale;
-    Work { f, placement, lines, text_h, row_extra, needed, longest_ok }
+    Work {
+        f,
+        placement,
+        lines,
+        text_h,
+        row_extra,
+        needed,
+        longest_ok,
+    }
 }
 
 /// Лучший из вариантов: влезающий и более заполненный — лучше.
@@ -572,12 +648,20 @@ fn pick_better(a: Work, b: Work, target: f32) -> Work {
     let b_ok = b.longest_ok && b.needed <= target;
     match (a_ok, b_ok) {
         (true, true) => {
-            if a.needed >= b.needed { a } else { b }
+            if a.needed >= b.needed {
+                a
+            } else {
+                b
+            }
         }
         (true, false) => a,
         (false, true) => b,
         (false, false) => {
-            if a.needed <= b.needed { a } else { b }
+            if a.needed <= b.needed {
+                a
+            } else {
+                b
+            }
         }
     }
 }
@@ -602,8 +686,10 @@ fn compute_layout(
     let inner_y = M_TOP * scale + scale.ceil();
     let bw = scale.ceil() as u32;
     // QR/логотип отсчитываются от *настроенной* высоты штампа.
-    let cfg_inner_h =
-        ((cfg.stamp_box[3].max(8) as f32) * scale - 2.0 * scale.ceil() - (M_TOP + M_BOTTOM) * scale).max(16.0);
+    let cfg_inner_h = ((cfg.stamp_box[3].max(8) as f32) * scale
+        - 2.0 * scale.ceil()
+        - (M_TOP + M_BOTTOM) * scale)
+        .max(16.0);
     let cap_h = cfg_inner_h;
     let max_x = w as f32 - bw as f32 - M_RIGHT * scale;
     let inner_w = max_x - inner_x;
@@ -637,7 +723,9 @@ fn compute_layout(
     if !logo_path.is_empty() {
         let mask = load_ink_mask(Path::new(logo_path))?;
         logo_ratio = mask.w as f32 / mask.h.max(1) as f32;
-        let mut lh = ((cfg.stamp_logo_height.max(8) as f32) * scale).min(cap_h).max(1.0);
+        let mut lh = ((cfg.stamp_logo_height.max(8) as f32) * scale)
+            .min(cap_h)
+            .max(1.0);
         let avail = inner_w.min(cap_h * 2.5);
         let lw = lh * logo_ratio;
         if lw > avail {
@@ -649,7 +737,10 @@ fn compute_layout(
 
     // Самая длинная лексема при f=1 (для оценки влезания в колонку).
     let base_longest = {
-        let px = PxScale { x: cfg_fs * scale, y: cfg_fs * scale };
+        let px = PxScale {
+            x: cfg_fs * scale,
+            y: cfg_fs * scale,
+        };
         text.split_whitespace()
             .map(|w| text_width(font, px, w))
             .fold(0.0f32, f32::max)
@@ -658,8 +749,20 @@ fn compute_layout(
     let target = cfg_h as f32;
     let eval = |f: f32, stacked: bool| {
         eval_layout(
-            font, text, stacked, f, inner_x, max_x, inner_w, cap_h,
-            &qr_raw, logo_base_lh, logo_ratio, cfg_fs, cfg_lead, base_longest,
+            font,
+            text,
+            stacked,
+            f,
+            inner_x,
+            max_x,
+            inner_w,
+            cap_h,
+            &qr_raw,
+            logo_base_lh,
+            logo_ratio,
+            cfg_fs,
+            cfg_lead,
+            base_longest,
         )
     };
 
@@ -688,7 +791,11 @@ fn compute_layout(
 
     // --- Итоговая высота ---
     let needed = best.needed;
-    let h = if cfg.stamp_auto_height { cfg_h.max(needed.round() as u32) } else { cfg_h };
+    let h = if cfg.stamp_auto_height {
+        cfg_h.max(needed.round() as u32)
+    } else {
+        cfg_h
+    };
     let inner_h = h as f32 - 2.0 * bw as f32 - (M_TOP + M_BOTTOM) * scale;
     let p = &best.placement;
     let (text_top, block_top) = if p.stacked {
@@ -709,7 +816,13 @@ fn compute_layout(
         } else {
             inner_y + ((inner_h - side as f32).max(0.0)) / 2.0
         };
-        qr = Some((p.qr_x, y as u32, side, module, qr_raw.map(|q| q.0).expect("qr exists")));
+        qr = Some((
+            p.qr_x,
+            y as u32,
+            side,
+            module,
+            qr_raw.map(|q| q.0).expect("qr exists"),
+        ));
     }
     let mut logo = None;
     if let (Some(l), Some(mask)) = (&p.logo, mask_slot) {
@@ -723,7 +836,10 @@ fn compute_layout(
     }
 
     let fs = cfg_fs * best.f;
-    let px = PxScale { x: fs * scale, y: fs * scale };
+    let px = PxScale {
+        x: fs * scale,
+        y: fs * scale,
+    };
     let leading = (cfg_lead * best.f).max(fs + 0.5) * scale;
 
     Ok(Layout {
@@ -782,7 +898,12 @@ fn draw(layout: &Layout, cfg: &Config) -> Vec<u8> {
 
 /// «#21305F» → [33, 48, 95]. При ошибке — тёмно-синий по умолчанию.
 fn hex_rgb(s: &str) -> [u8; 3] {
-    let t: String = s.trim().trim_start_matches('#').chars().filter(|c| c.is_ascii_hexdigit()).collect();
+    let t: String = s
+        .trim()
+        .trim_start_matches('#')
+        .chars()
+        .filter(|c| c.is_ascii_hexdigit())
+        .collect();
     if t.len() == 6 {
         let v = |a: usize| u8::from_str_radix(&t[a..a + 2], 16).unwrap_or(0);
         return [v(0), v(2), v(4)];
@@ -790,6 +911,7 @@ fn hex_rgb(s: &str) -> [u8; 3] {
     [0x21, 0x30, 0x5F]
 }
 
+#[allow(clippy::too_many_arguments)]
 fn fill_rect(canvas: &mut [u8], w: u32, h: u32, x: u32, y: u32, rw: u32, rh: u32, color: [u8; 3]) {
     for yy in y..(y + rh).min(h) {
         for xx in x..(x + rw).min(w) {
@@ -807,7 +929,9 @@ fn encode_png_rgb(data: &[u8], w: u32, h: u32) -> Result<Vec<u8>, String> {
         enc.set_depth(png::BitDepth::Eight);
         enc.set_compression(png::Compression::Fast);
         let mut writer = enc.write_header().map_err(|e| format!("PNG: {e}"))?;
-        writer.write_image_data(data).map_err(|e| format!("PNG: {e}"))?;
+        writer
+            .write_image_data(data)
+            .map_err(|e| format!("PNG: {e}"))?;
     }
     Ok(out)
 }
@@ -819,12 +943,22 @@ pub fn find_font(cfg: &Config) -> Result<Vec<u8>, String> {
     if !cfg.font_path.is_empty() {
         candidates.push(std::path::PathBuf::from(&cfg.font_path));
     }
-    let win = ["arial.ttf", "times.ttf", "tahoma.ttf", "segoeui.ttf", "calibri.ttf"];
+    let win = [
+        "arial.ttf",
+        "times.ttf",
+        "tahoma.ttf",
+        "segoeui.ttf",
+        "calibri.ttf",
+    ];
     for f in win {
         candidates.push(std::path::PathBuf::from(format!("C:/Windows/Fonts/{f}")));
     }
-    candidates.push(std::path::PathBuf::from("/System/Library/Fonts/Supplemental/Arial.ttf"));
-    candidates.push(std::path::PathBuf::from("/System/Library/Fonts/Helvetica.ttc"));
+    candidates.push(std::path::PathBuf::from(
+        "/System/Library/Fonts/Supplemental/Arial.ttf",
+    ));
+    candidates.push(std::path::PathBuf::from(
+        "/System/Library/Fonts/Helvetica.ttc",
+    ));
     let linux = [
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
         "/usr/share/fonts/dejavu/DejaVuSans.ttf",
@@ -884,7 +1018,9 @@ pub fn render_stamp(
             if x + adv > max_x {
                 break;
             }
-            if let Some(og) = sf.outline_glyph(gid.with_scale_and_position(layout.px, point(x, baseline))) {
+            if let Some(og) =
+                sf.outline_glyph(gid.with_scale_and_position(layout.px, point(x, baseline)))
+            {
                 let b = og.px_bounds();
                 let min_x = b.min.x.floor() as i32;
                 let min_y = b.min.y.floor() as i32;
@@ -892,7 +1028,15 @@ pub fn render_stamp(
                     if c <= 0.0 {
                         return;
                     }
-                    blend(&mut canvas, layout.w, layout.h, min_x + gx as i32, min_y + gy as i32, c, color);
+                    blend(
+                        &mut canvas,
+                        layout.w,
+                        layout.h,
+                        min_x + gx as i32,
+                        min_y + gy as i32,
+                        c,
+                        color,
+                    );
                 });
             }
             x += adv;
@@ -952,6 +1096,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::field_reassign_with_default)] // так читается понятнее, чем литерал на 40 полей
     fn optional_lines_and_extra_text() {
         let mut cfg = Config::default();
         cfg.common_name = "Иванов И. И.".into();
@@ -988,6 +1133,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::field_reassign_with_default)] // см. выше
     fn auto_height_grows_for_many_lines_and_wraps_long_lines() {
         let mut cfg = Config::default();
         cfg.stamp_box = [40, 56, 110, 60]; // узкий штамп — текст обязан перенестись
@@ -1006,7 +1152,10 @@ mod tests {
             "aaaa bbbb cccc dddd",
             text_width(&font, PxScale { x: 24.0, y: 24.0 }, "aaaa bbbb") + 1.0,
         );
-        assert_eq!(wrapped, vec!["aaaa bbbb".to_string(), "cccc dddd".to_string()]);
+        assert_eq!(
+            wrapped,
+            vec!["aaaa bbbb".to_string(), "cccc dddd".to_string()]
+        );
     }
 
     #[test]
@@ -1048,8 +1197,16 @@ mod tests {
         let m = load_ink_mask(&path).unwrap();
         assert_eq!(m.ink[0], 1.0);
         assert_eq!(m.ink[2], 0.0); // x=2 — прозрачный
-        // Чёрно-белый логотип на белом фоне без прозрачности: чёрное → 1, белое → 0.
-        let rgb: Vec<u8> = (0..16).flat_map(|i| if i % 4 < 2 { [0u8, 0, 0] } else { [255u8, 255, 255] }).collect();
+                                   // Чёрно-белый логотип на белом фоне без прозрачности: чёрное → 1, белое → 0.
+        let rgb: Vec<u8> = (0..16)
+            .flat_map(|i| {
+                if i % 4 < 2 {
+                    [0u8, 0, 0]
+                } else {
+                    [255u8, 255, 255]
+                }
+            })
+            .collect();
         {
             let mut enc = png::Encoder::new(std::fs::File::create(&path).unwrap(), 4, 4);
             enc.set_color(png::ColorType::Rgb);

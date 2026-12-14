@@ -13,8 +13,8 @@ use std::path::Path;
 use cms::cert::{CertificateChoices, IssuerAndSerialNumber};
 use cms::content_info::{CmsVersion, ContentInfo};
 use cms::signed_data::{
-    CertificateSet, DigestAlgorithmIdentifiers, EncapsulatedContentInfo, SignedData,
-    SignerIdentifier, SignerInfo, SignerInfos, SignatureValue,
+    CertificateSet, DigestAlgorithmIdentifiers, EncapsulatedContentInfo, SignatureValue,
+    SignedData, SignerIdentifier, SignerInfo, SignerInfos,
 };
 use const_oid::db::rfc5911::{ID_DATA, ID_SIGNED_DATA};
 use const_oid::db::rfc5912::{
@@ -144,7 +144,12 @@ pub fn sign_detached_gost(cfg: &Config, target: &Path) -> Result<String> {
 }
 
 /// Записать `<файл>.sig` и внести запись в журнал; возвращает SHA-256 подписи.
-fn write_sig_and_audit(cfg: &Config, target: &Path, sig_der: &[u8], detail: &str) -> Result<String> {
+fn write_sig_and_audit(
+    cfg: &Config,
+    target: &Path,
+    sig_der: &[u8],
+    detail: &str,
+) -> Result<String> {
     let sig_path = target.with_file_name(format!(
         "{}.sig",
         target.file_name().unwrap_or_default().to_string_lossy()
@@ -260,7 +265,11 @@ fn assemble_detached_cms(a: CmsAssembly) -> Result<Vec<u8>> {
 }
 
 /// Проверить отсоединённую подпись `.sig` для файла.
-pub fn verify_detached(cfg: &Config, target: &Path, sig_path: &Path) -> Result<DetachedVerifyResult> {
+pub fn verify_detached(
+    cfg: &Config,
+    target: &Path,
+    sig_path: &Path,
+) -> Result<DetachedVerifyResult> {
     let data = std::fs::read(target)?;
     let sig_bytes = std::fs::read(sig_path)?;
     let result = verify_cms_detached(&data, &sig_bytes, cfg)?;
@@ -286,8 +295,13 @@ fn verify_cms_detached(data: &[u8], sig_der: &[u8], cfg: &Config) -> Result<Deta
         return Err(CoreError::Sign("это не подпись signed_data".to_string()));
     }
     // `Any` хранит полный TLV SignedData (SEQUENCE + содержимое).
-    let signed_data = SignedData::from_der(&content_info.content.to_der().map_err(|e| CoreError::Sign(format!("signed_data DER: {e}")))?)
-        .map_err(|e| CoreError::Sign(format!("signed_data: {e}")))?;
+    let signed_data = SignedData::from_der(
+        &content_info
+            .content
+            .to_der()
+            .map_err(|e| CoreError::Sign(format!("signed_data DER: {e}")))?,
+    )
+    .map_err(|e| CoreError::Sign(format!("signed_data: {e}")))?;
 
     let certs = signed_data
         .certificates
@@ -320,7 +334,11 @@ fn verify_cms_detached(data: &[u8], sig_der: &[u8], cfg: &Config) -> Result<Deta
         Some(c) => c,
         None => match certs.0.iter().next() {
             Some(CertificateChoices::Certificate(c)) => c.clone(),
-            _ => return Err(CoreError::Sign("в подписи нет X.509 сертификата".to_string())),
+            _ => {
+                return Err(CoreError::Sign(
+                    "в подписи нет X.509 сертификата".to_string(),
+                ))
+            }
         },
     };
     let cert_der = cert
@@ -390,8 +408,12 @@ fn verify_with_spki(
             let sig = rsa::pkcs1v15::Signature::try_from(signature)
                 .map_err(|e| CoreError::Sign(format!("signature: {e}")))?;
             match *digest_oid {
-                ID_SHA_384 => Ok(VerifyingKey::<Sha384>::new(pub_key).verify(msg, &sig).is_ok()),
-                _ => Ok(VerifyingKey::<Sha256>::new(pub_key).verify(msg, &sig).is_ok()),
+                ID_SHA_384 => Ok(VerifyingKey::<Sha384>::new(pub_key)
+                    .verify(msg, &sig)
+                    .is_ok()),
+                _ => Ok(VerifyingKey::<Sha256>::new(pub_key)
+                    .verify(msg, &sig)
+                    .is_ok()),
             }
         }
         o if o == ID_EC_PUBLIC_KEY => {

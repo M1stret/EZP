@@ -49,14 +49,24 @@ pub fn trusted_certificates(cfg: &Config) -> Vec<TrustedCert> {
             .collect();
         pems.sort();
         for p in pems {
-            paths.push((format!("trust/{}", p.file_name().unwrap_or_default().to_string_lossy()), p));
+            paths.push((
+                format!(
+                    "trust/{}",
+                    p.file_name().unwrap_or_default().to_string_lossy()
+                ),
+                p,
+            ));
         }
     }
     for (label, path) in paths {
         if let Ok(text) = std::fs::read_to_string(&path) {
             for der in pem_to_ders(&text) {
                 let fp = fingerprint_of_der(&der);
-                roots.push(TrustedCert { label: label.clone(), fingerprint: fp, der });
+                roots.push(TrustedCert {
+                    label: label.clone(),
+                    fingerprint: fp,
+                    der,
+                });
             }
         }
     }
@@ -71,7 +81,10 @@ pub fn own_fingerprint(cfg: &Config) -> Result<String> {
     }
     let text = std::fs::read_to_string(&path)?;
     let ders = pem_to_ders(&text);
-    Ok(ders.first().map(|d| fingerprint_of_der(d)).unwrap_or_default())
+    Ok(ders
+        .first()
+        .map(|d| fingerprint_of_der(d))
+        .unwrap_or_default())
 }
 
 /// Дней до истечения вашего сертификата (None — сертификата нет).
@@ -111,7 +124,11 @@ pub fn load_revoked() -> HashSet<String> {
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        let fp: String = line.chars().filter(|c| !c.is_whitespace()).collect::<String>().to_uppercase();
+        let fp: String = line
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect::<String>()
+            .to_uppercase();
         if fp.len() == 64 && fp.chars().all(|c| c.is_ascii_hexdigit()) {
             revoked.insert(fp);
         }

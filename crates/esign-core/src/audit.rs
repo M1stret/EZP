@@ -95,10 +95,7 @@ impl Audit {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(
-                &self.db_path,
-                std::fs::Permissions::from_mode(0o600),
-            );
+            let _ = std::fs::set_permissions(&self.db_path, std::fs::Permissions::from_mode(0o600));
         }
         Ok(())
     }
@@ -130,8 +127,20 @@ impl Audit {
             .map_err(|e| CoreError::Audit(e.to_string()))?;
         let mut prev = GENESIS.to_string();
         for row in rows {
-            let (id, ts, action, actor, host, input_path, input_sha, output_path, sig_sha, fp, result, extra) =
-                row.map_err(|e| CoreError::Audit(e.to_string()))?;
+            let (
+                id,
+                ts,
+                action,
+                actor,
+                host,
+                input_path,
+                input_sha,
+                output_path,
+                sig_sha,
+                fp,
+                result,
+                extra,
+            ) = row.map_err(|e| CoreError::Audit(e.to_string()))?;
             let fields = [
                 ts.as_str(),
                 action.as_str(),
@@ -157,6 +166,11 @@ impl Audit {
     }
 
     /// Записать событие. Пароль сюда НИКОГДА не попадает.
+    ///
+    /// Аргументов много осознанно: журнал пишет полный контекст события
+    /// (кто, что, чем, над чем, из какого процесса), и сворачивать их в
+    /// структуру пришлось бы в каждом из десятков мест вызова.
+    #[allow(clippy::too_many_arguments)]
     pub fn log(
         &self,
         action: &str,
@@ -263,8 +277,21 @@ impl Audit {
         let mut prev = GENESIS.to_string();
         let mut count = 0usize;
         for row in rows {
-            let (ts, action, actor, host, input_path, input_sha, output_path, sig_sha, fp, result, extra, prev_h, row_h) =
-                row.map_err(|e| CoreError::Audit(e.to_string()))?;
+            let (
+                ts,
+                action,
+                actor,
+                host,
+                input_path,
+                input_sha,
+                output_path,
+                sig_sha,
+                fp,
+                result,
+                extra,
+                prev_h,
+                row_h,
+            ) = row.map_err(|e| CoreError::Audit(e.to_string()))?;
             count += 1;
             let fields = [
                 ts.as_str(),
@@ -279,7 +306,9 @@ impl Audit {
                 result.as_deref().unwrap_or(""),
                 extra.as_deref().unwrap_or(""),
             ];
-            if prev_h.as_deref().unwrap_or("") != prev || hash_row(&prev, &fields) != row_h.as_deref().unwrap_or("") {
+            if prev_h.as_deref().unwrap_or("") != prev
+                || hash_row(&prev, &fields) != row_h.as_deref().unwrap_or("")
+            {
                 return Ok((false, count));
             }
             prev = row_h.unwrap_or_default();
@@ -349,8 +378,21 @@ impl Audit {
             "id;ts_utc;action;actor;host;input;input_sha256;output;sig_sha256;cert_fp;result;extra;row_hash\n",
         );
         for row in rows {
-            let (id, ts, action, actor, host, input_path, input_sha, output_path, sig_sha, fp, result, extra, row_hash) =
-                row.map_err(|e| CoreError::Audit(e.to_string()))?;
+            let (
+                id,
+                ts,
+                action,
+                actor,
+                host,
+                input_path,
+                input_sha,
+                output_path,
+                sig_sha,
+                fp,
+                result,
+                extra,
+                row_hash,
+            ) = row.map_err(|e| CoreError::Audit(e.to_string()))?;
             let esc = |s: &Option<String>| s.clone().unwrap_or_default().replace(';', ",");
             csv.push_str(&format!(
                 "{};{};{};{};{};{};{};{};{};{};{};{};{}\n",

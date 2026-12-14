@@ -53,14 +53,7 @@ pub struct CurveParams {
 }
 
 impl CurveParams {
-    const fn new(
-        p: &str,
-        a: &str,
-        b: &str,
-        q: &str,
-        base_x: &str,
-        base_y: &str,
-    ) -> Self {
+    const fn new(p: &str, a: &str, b: &str, q: &str, base_x: &str, base_y: &str) -> Self {
         Self {
             p: hex32(p),
             a: hex32(a),

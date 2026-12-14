@@ -8,7 +8,9 @@
 use std::path::Path;
 
 fn main() {
-    let out = std::env::args().nth(1).unwrap_or_else(|| "stamp_preview.png".to_string());
+    let out = std::env::args()
+        .nth(1)
+        .unwrap_or_else(|| "stamp_preview.png".to_string());
     let cfg = esign_core::config::Config::load().unwrap_or_else(|e| {
         eprintln!("config: {e}");
         std::process::exit(1);

@@ -1,0 +1,60 @@
+name: Линт (fmt + clippy)
+
+# Ворота стиля и статического анализа. Дешёвые и быстрые — ловят то, что
+# компилятор пропускает (или ловит только на другой платформе): например,
+# `E0063` из-за изменённой структуры в тестах был найден Windows-сборкой,
+# которая идёт минуты; clippy на Linux ловит такое же за секунды.
+#
+# Оба шага обязательные: `cargo fmt --check` и `cargo clippy -D warnings`.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: v0-rust-lint-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
+
+      # Сборка CLI тянет pdf_signer и openssl — без системных заголовков
+      # clippy упадёт на линковке зависимостей.
+      - name: Зависимости (заголовки OpenSSL для openssl-sys)
+        run: sudo apt-get update && sudo apt-get install -y libssl-dev pkg-config
+
+      # `--all` не используем: он затягивает и vendored pdf_signer, который
+      # держим в исходном виде, чтобы не размывать локальные патчи (PATCHES.md).
+      - name: Форматирование (cargo fmt --check)
+        run: |
+          cargo fmt -p gost2012 -p esign-core -p esign-pdf -p esign-cli -- --check
+          cargo fmt --manifest-path crates/esign-gui/Cargo.toml -- --check
+
+      - name: Статический анализ (cargo clippy -D warnings)
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      # ГОСТ-ветки лежат и в pdf_signer (vendored, вне workspace) — проверяем
+      # отдельно, чтобы правки доверенной части не оставались непроверенными.
+      # Только `--lib`: собственные тест-цели pdf_signer собираются с фичей
+      # `testkit`, которой в этом режиме нет.
+      - name: Статический анализ pdf_signer (vendored, lib)
+        run: cargo clippy --locked --lib -- -D warnings
+        working-directory: third_party/pdf_signer

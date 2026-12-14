@@ -28,7 +28,7 @@ pub fn scan_pdf_active(path: &Path) -> Result<Vec<String>> {
     let doc = Document::load(path.to_string_lossy().as_ref())
         .map_err(|e| crate::PdfError::Sign(format!("не удалось открыть PDF: {e}")))?;
     let mut found = std::collections::HashSet::new();
-    for (_id, obj) in doc.objects.iter() {
+    for obj in doc.objects.values() {
         collect_keys(obj, &mut found);
     }
     let mut out: Vec<String> = found.into_iter().collect();

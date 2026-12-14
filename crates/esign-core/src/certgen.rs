@@ -16,9 +16,7 @@ use std::path::{Path, PathBuf};
 use chrono::Utc;
 use pkcs8::EncodePrivateKey;
 use rand::RngCore;
-use rcgen::{
-    CertificateParams, DnType, IsCa, KeyPair, KeyUsagePurpose, PKCS_RSA_SHA256,
-};
+use rcgen::{CertificateParams, DnType, IsCa, KeyPair, KeyUsagePurpose, PKCS_RSA_SHA256};
 use rsa::RsaPrivateKey;
 
 use crate::config::{self, Config};
@@ -98,7 +96,12 @@ pub fn generate_certificate(cfg: &Config, password: Option<&str>) -> Result<Cert
     let cert_pem = cert.pem();
 
     // 3. PKCS#12: PBES2/AES-256, 400k итераций (паритет с Python).
-    let pfx_bytes = build_pfx(key_pkcs8_der.as_bytes(), &cert_der, &cfg.common_name, password)?;
+    let pfx_bytes = build_pfx(
+        key_pkcs8_der.as_bytes(),
+        &cert_der,
+        &cfg.common_name,
+        password,
+    )?;
 
     let pfx_path = out_dir.join("cert.pfx");
     let cert_path = out_dir.join("cert.pem");
@@ -119,7 +122,13 @@ pub fn generate_certificate(cfg: &Config, password: Option<&str>) -> Result<Cert
             &cert_path.to_string_lossy(),
             "",
             "ok",
-            &format!("archived={}", archived.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|| "-".into())),
+            &format!(
+                "archived={}",
+                archived
+                    .as_ref()
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "-".into())
+            ),
             Some(cfg),
         );
     }
@@ -140,7 +149,12 @@ pub fn generate_certificate(cfg: &Config, password: Option<&str>) -> Result<Cert
     })
 }
 
-fn build_pfx(key_der: &[u8], cert_der: &[u8], alias: &str, password: Option<&str>) -> Result<Vec<u8>> {
+fn build_pfx(
+    key_der: &[u8],
+    cert_der: &[u8],
+    alias: &str,
+    password: Option<&str>,
+) -> Result<Vec<u8>> {
     use keystore_core::{Certificate, Entry, KeyStore, KeyStoreFormat, Password, PrivateKey};
     use keystore_pkcs12::{MacHash, MacParams, PbeScheme, Pkcs12Params, Pkcs12Store};
 
@@ -186,8 +200,7 @@ pub fn load_pfx(pfx_path: &Path, password: Option<&str>) -> Result<(Vec<u8>, Vec
     let bytes = std::fs::read(pfx_path)
         .map_err(|_| CoreError::NotFound(pfx_path.to_string_lossy().into_owned()))?;
     let pw = Password::new(password.unwrap_or(""));
-    let store = Pkcs12Store::parse(&bytes, &pw)
-        .map_err(|_| CoreError::BadPassword)?;
+    let store = Pkcs12Store::parse(&bytes, &pw).map_err(|_| CoreError::BadPassword)?;
     let ks = store.to_key_store();
     for (_alias, entry) in ks.iter() {
         if let Entry::PrivateKey { key, chain } = entry {
@@ -196,7 +209,9 @@ pub fn load_pfx(pfx_path: &Path, password: Option<&str>) -> Result<(Vec<u8>, Vec
             }
         }
     }
-    Err(CoreError::Cert("в cert.pfx нет пары ключ+сертификат".to_string()))
+    Err(CoreError::Cert(
+        "в cert.pfx нет пары ключ+сертификат".to_string(),
+    ))
 }
 
 fn archive_existing(out_dir: &Path) -> Option<PathBuf> {

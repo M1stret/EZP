@@ -17,6 +17,7 @@
 
 use std::path::{Path, PathBuf};
 
+use const_oid::ObjectIdentifier;
 use cryptoki::context::{CInitializeArgs, CInitializeFlags, Pkcs11};
 use cryptoki::error::{Error as Pkcs11Error, RvError};
 use cryptoki::mechanism::Mechanism;
@@ -26,7 +27,6 @@ use cryptoki::object::{
 use cryptoki::session::{Session, UserType};
 use cryptoki::slot::Slot;
 use cryptoki::types::AuthPin;
-use const_oid::ObjectIdentifier;
 use der::Decode;
 use sha2::{Digest, Sha256, Sha384};
 use x509_cert::Certificate;
@@ -105,10 +105,7 @@ pub struct TokenInventory {
 /// ECDSA raw (R||S) → DER ECDSA-Sig-Value (для CMS `.sig` и verify).
 /// Для RSA возвращает вход без изменений.
 #[doc(hidden)]
-pub fn ecdsa_raw_to_der(
-    kind: TokenKeyKind,
-    raw: &[u8],
-) -> std::result::Result<Vec<u8>, String> {
+pub fn ecdsa_raw_to_der(kind: TokenKeyKind, raw: &[u8]) -> std::result::Result<Vec<u8>, String> {
     match kind {
         TokenKeyKind::Rsa => Ok(raw.to_vec()),
         TokenKeyKind::EcdsaP256 => p256::ecdsa::Signature::from_slice(raw)
@@ -131,19 +128,15 @@ fn ec_point_bytes(attr: &[u8]) -> Vec<u8> {
 }
 
 /// OID именных кривых (secp256r1 / secp384r1).
-const SECP_256_R_1: ObjectIdentifier =
-    ObjectIdentifier::new_unwrap("1.2.840.10045.3.1.7");
-const SECP_384_R_1: ObjectIdentifier =
-    ObjectIdentifier::new_unwrap("1.3.132.0.34");
+const SECP_256_R_1: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.10045.3.1.7");
+const SECP_384_R_1: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.132.0.34");
 
 fn init_module(module: &Path) -> Result<Pkcs11> {
-    let pkcs11 = Pkcs11::new(module).map_err(|e| {
-        CoreError::Sign(format!("загрузка модуля {}: {e}", module.display()))
-    })?;
+    let pkcs11 = Pkcs11::new(module)
+        .map_err(|e| CoreError::Sign(format!("загрузка модуля {}: {e}", module.display())))?;
     match pkcs11.initialize(CInitializeArgs::new(CInitializeFlags::OS_LOCKING_OK)) {
         // Другая часть процесса уже вызвала C_Initialize — не страшно.
-        Ok(())
-        | Err(Pkcs11Error::Pkcs11(RvError::CryptokiAlreadyInitialized, _)) => Ok(pkcs11),
+        Ok(()) | Err(Pkcs11Error::Pkcs11(RvError::CryptokiAlreadyInitialized, _)) => Ok(pkcs11),
         Err(e) => Err(CoreError::Sign(format!("C_Initialize: {e}"))),
     }
 }
@@ -159,7 +152,9 @@ fn select_slot(pkcs11: &Pkcs11, slot: Option<u64>) -> Result<Slot> {
     }
     match slot {
         Some(id) => slots.into_iter().find(|s| s.id() == id).ok_or_else(|| {
-            CoreError::NotFound(format!("слот {id}: токен не вставлен или слот не существует"))
+            CoreError::NotFound(format!(
+                "слот {id}: токен не вставлен или слот не существует"
+            ))
         }),
         None => Ok(slots.into_iter().next().expect("непусто")),
     }
@@ -330,7 +325,13 @@ impl TokenSession {
 
         let key = find_private_key(&session, &spec.key_label)?;
         let key_kind = detect_key_kind(&session, key)?;
-        let cert_ders = load_certificates(&session, key, &spec.key_label, spec.cert_path.as_deref(), key_kind)?;
+        let cert_ders = load_certificates(
+            &session,
+            key,
+            &spec.key_label,
+            spec.cert_path.as_deref(),
+            key_kind,
+        )?;
 
         Ok(Self {
             session,
@@ -412,7 +413,9 @@ fn find_private_key(session: &Session, label: &str) -> Result<ObjectHandle> {
         // Метки не обязаны быть уникальными — берём первый.
         n => {
             if n > 1 {
-                eprintln!("! на токене {n} закрытых ключа с меткой ‘{label}’ — используется первый");
+                eprintln!(
+                    "! на токене {n} закрытых ключа с меткой ‘{label}’ — используется первый"
+                );
             }
             Ok(handles[0])
         }
@@ -467,14 +470,20 @@ fn load_certificates(
     key_kind: TokenKeyKind,
 ) -> Result<Vec<Vec<u8>>> {
     let key_attrs = session
-        .get_attributes(key, &[AttributeType::Id, AttributeType::Modulus, AttributeType::EcPoint])
+        .get_attributes(
+            key,
+            &[
+                AttributeType::Id,
+                AttributeType::Modulus,
+                AttributeType::EcPoint,
+            ],
+        )
         .unwrap_or_default();
     let key_id = attr_value(&key_attrs, |a| matches!(a, Attribute::Id(_)));
 
     if let Some(path) = cert_path {
-        let raw = std::fs::read(path).map_err(|e| {
-            CoreError::NotFound(format!("сертификат {}: {e}", path.display()))
-        })?;
+        let raw = std::fs::read(path)
+            .map_err(|e| CoreError::NotFound(format!("сертификат {}: {e}", path.display())))?;
         let ders = parse_cert_file(&raw)?;
         if ders.is_empty() {
             return Err(CoreError::Cert(format!(
@@ -506,7 +515,14 @@ fn load_certificates(
     let mut entries: Vec<(String, Vec<u8>, Option<Vec<u8>>)> = Vec::new();
     for h in handles {
         let attrs = session
-            .get_attributes(h, &[AttributeType::Value, AttributeType::Label, AttributeType::Id])
+            .get_attributes(
+                h,
+                &[
+                    AttributeType::Value,
+                    AttributeType::Label,
+                    AttributeType::Id,
+                ],
+            )
             .map_err(|e| CoreError::Sign(format!("чтение сертификата: {e}")))?;
         let mut der = None;
         let mut label = String::new();
@@ -537,14 +553,14 @@ fn load_certificates(
     }
 
     // Выбор листа: по CKA_ID, затем по метке, затем единственный сертификат.
-    let pick_by = |pred: &dyn Fn(&(String, Vec<u8>, Option<Vec<u8>>)) -> bool| {
-        entries.iter().position(|e| pred(e))
-    };
+    // (метка, DER сертификата, CKA_ID)
+    type CertEntry = (String, Vec<u8>, Option<Vec<u8>>);
+    let pick_by = |pred: &dyn Fn(&CertEntry) -> bool| entries.iter().position(pred);
     let leaf_idx = key_id
         .as_ref()
         .and_then(|kid| pick_by(&|e| e.2.as_ref() == Some(kid)))
         .or_else(|| pick_by(&|e| e.0 == key_label))
-        .or_else(|| if entries.len() == 1 { Some(0) } else { None })
+        .or(if entries.len() == 1 { Some(0) } else { None })
         .ok_or_else(|| {
             let labels: Vec<&str> = entries.iter().map(|e| e.0.as_str()).collect();
             CoreError::NotFound(format!(
@@ -564,20 +580,17 @@ fn load_certificates(
             break; // самоподписанный — цепочка закончена
         }
         let issuer = current.tbs_certificate.issuer.clone();
-        let next = entries
-            .iter()
-            .enumerate()
-            .find_map(|(i, (_, der, _))| {
-                if used.contains(&i) {
-                    return None;
-                }
-                let c = Certificate::from_der(der).ok()?;
-                if c.tbs_certificate.subject == issuer {
-                    Some((i, c, der.clone()))
-                } else {
-                    None
-                }
-            });
+        let next = entries.iter().enumerate().find_map(|(i, (_, der, _))| {
+            if used.contains(&i) {
+                return None;
+            }
+            let c = Certificate::from_der(der).ok()?;
+            if c.tbs_certificate.subject == issuer {
+                Some((i, c, der.clone()))
+            } else {
+                None
+            }
+        });
         match next {
             Some((i, cert, der)) => {
                 used.push(i);
@@ -605,7 +618,9 @@ fn parse_cert_file(raw: &[u8]) -> Result<Vec<Vec<u8>>> {
                 .map(|p| p.into_contents())
                 .collect();
             if ders.is_empty() {
-                return Err(CoreError::Cert("в файле нет сертификатов (PEM)".to_string()));
+                return Err(CoreError::Cert(
+                    "в файле нет сертификатов (PEM)".to_string(),
+                ));
             }
             return Ok(ders);
         }
@@ -656,7 +671,10 @@ fn cert_matches_key(
         })
         .unwrap_or(key);
     let attrs = session
-        .get_attributes(pub_handle, &[AttributeType::Modulus, AttributeType::EcPoint])
+        .get_attributes(
+            pub_handle,
+            &[AttributeType::Modulus, AttributeType::EcPoint],
+        )
         .unwrap_or_default();
     match key_kind {
         TokenKeyKind::Rsa => {
@@ -709,7 +727,7 @@ fn parse_rsa_public_key(der: &[u8]) -> Result<(Vec<u8>, Vec<u8>)> {
             }
             let mut len = 0usize;
             for b in &input[2..2 + n] {
-                len = (len << 8) | u8::from(*b) as usize;
+                len = (len << 8) | (*b) as usize;
             }
             (len, 2 + n)
         };
@@ -724,11 +742,15 @@ fn parse_rsa_public_key(der: &[u8]) -> Result<(Vec<u8>, Vec<u8>)> {
     }
     let (n_tag, n, rest) = take_tlv(body)?;
     if n_tag != 0x02 {
-        return Err(CoreError::Cert("RSAPublicKey: modulus не INTEGER".to_string()));
+        return Err(CoreError::Cert(
+            "RSAPublicKey: modulus не INTEGER".to_string(),
+        ));
     }
     let (e_tag, e, _rest) = take_tlv(rest)?;
     if e_tag != 0x02 {
-        return Err(CoreError::Cert("RSAPublicKey: exponent не INTEGER".to_string()));
+        return Err(CoreError::Cert(
+            "RSAPublicKey: exponent не INTEGER".to_string(),
+        ));
     }
     Ok((n.to_vec(), e.to_vec()))
 }
@@ -739,25 +761,25 @@ mod tests {
 
     /// Самоподписанный сертификат (фикстура, сгенерирована OpenSSL).
     const FIXTURE_CERT_PEM: &str = concat!(
-            "-----BEGIN CERTIFICATE-----\n",
-            "MIIDITCCAgmgAwIBAgIUWqEGUyQpVdlR2y5sOoRLF+01LEIwDQYJKoZIhvcNAQEL\n",
-            "BQAwIDEeMBwGA1UEAwwVZXpwLXVuaXQtdGVzdC1maXh0dXJlMB4XDTI2MTIwOTA2\n",
-            "MTgxNVoXDTM2MTIwNjA2MTgxNVowIDEeMBwGA1UEAwwVZXpwLXVuaXQtdGVzdC1m\n",
-            "aXh0dXJlMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEArOH7gm33LIUE\n",
-            "9JKQ4BCdcOiPzaeGXoUMTT7TIKca7Nh4JH12+nKPtNrbJl/w8cH/TqO8c7t24mqS\n",
-            "/LzvYvo3fEFM+TF0asm2RnQ8W9TFj7Dm2qS6AF/oUaKOUEK9U+tnbL0LdGh3FSk3\n",
-            "gri+QoakxC28r7OaVZDyoHy9ptzK6vmy6gvT/1ciCP0oVVPdz9dE4bgD+zLQ+xW3\n",
-            "gwzDojRfhE25NqVsZJzxoUb8QPo2UXP/Qu80Bo6XPfDaLq48Z13RKbTPToc/DO+6\n",
-            "tq8RyjAb+aaO0zxlqVuHjU4DN8F4Z0HHOTft7hHOncPCAmrUfCG86CyADQ/RBXFB\n",
-            "8q4OWrE7/QIDAQABo1MwUTAdBgNVHQ4EFgQUk/MgJWuJfhh3Qbx3FdZot89fyS0w\n",
-            "HwYDVR0jBBgwFoAUk/MgJWuJfhh3Qbx3FdZot89fyS0wDwYDVR0TAQH/BAUwAwEB\n",
-            "/zANBgkqhkiG9w0BAQsFAAOCAQEAgWLkp0YWMBBElLNc5/uVNAeJtBpVqDiwBTtA\n",
-            "kLaYrJatYf34Hf57buAbjOFg51zj8Xk3zWuyq+G4BQj78rwSWuPGGRH0yIE5pC0w\n",
-            "cr+NnCKEBdkY/NSRyCE7RAp9UC4uyXahw7FSwoKK3eHFDErP8SDdiEnM5tldeuUo\n",
-            "WSqs/aS+hHlyA/jxvQHb6bslF3iXLgFFCCjckSaYC9uZX27JpQ//V7RXt9vDp8mF\n",
-            "LFXvJV/iaJb0lUcIbUtgF0wQcvKARTRlguSvYBUef1RQzthocmGQyzPLin4OnKsY\n",
-            "qOfgBtdPgMqD+JliI/OibvUslnwc2elSUCN+i5p7PhSEG23zPQ==\n",
-            "-----END CERTIFICATE-----\n",
+        "-----BEGIN CERTIFICATE-----\n",
+        "MIIDITCCAgmgAwIBAgIUWqEGUyQpVdlR2y5sOoRLF+01LEIwDQYJKoZIhvcNAQEL\n",
+        "BQAwIDEeMBwGA1UEAwwVZXpwLXVuaXQtdGVzdC1maXh0dXJlMB4XDTI2MTIwOTA2\n",
+        "MTgxNVoXDTM2MTIwNjA2MTgxNVowIDEeMBwGA1UEAwwVZXpwLXVuaXQtdGVzdC1m\n",
+        "aXh0dXJlMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEArOH7gm33LIUE\n",
+        "9JKQ4BCdcOiPzaeGXoUMTT7TIKca7Nh4JH12+nKPtNrbJl/w8cH/TqO8c7t24mqS\n",
+        "/LzvYvo3fEFM+TF0asm2RnQ8W9TFj7Dm2qS6AF/oUaKOUEK9U+tnbL0LdGh3FSk3\n",
+        "gri+QoakxC28r7OaVZDyoHy9ptzK6vmy6gvT/1ciCP0oVVPdz9dE4bgD+zLQ+xW3\n",
+        "gwzDojRfhE25NqVsZJzxoUb8QPo2UXP/Qu80Bo6XPfDaLq48Z13RKbTPToc/DO+6\n",
+        "tq8RyjAb+aaO0zxlqVuHjU4DN8F4Z0HHOTft7hHOncPCAmrUfCG86CyADQ/RBXFB\n",
+        "8q4OWrE7/QIDAQABo1MwUTAdBgNVHQ4EFgQUk/MgJWuJfhh3Qbx3FdZot89fyS0w\n",
+        "HwYDVR0jBBgwFoAUk/MgJWuJfhh3Qbx3FdZot89fyS0wDwYDVR0TAQH/BAUwAwEB\n",
+        "/zANBgkqhkiG9w0BAQsFAAOCAQEAgWLkp0YWMBBElLNc5/uVNAeJtBpVqDiwBTtA\n",
+        "kLaYrJatYf34Hf57buAbjOFg51zj8Xk3zWuyq+G4BQj78rwSWuPGGRH0yIE5pC0w\n",
+        "cr+NnCKEBdkY/NSRyCE7RAp9UC4uyXahw7FSwoKK3eHFDErP8SDdiEnM5tldeuUo\n",
+        "WSqs/aS+hHlyA/jxvQHb6bslF3iXLgFFCCjckSaYC9uZX27JpQ//V7RXt9vDp8mF\n",
+        "LFXvJV/iaJb0lUcIbUtgF0wQcvKARTRlguSvYBUef1RQzthocmGQyzPLin4OnKsY\n",
+        "qOfgBtdPgMqD+JliI/OibvUslnwc2elSUCN+i5p7PhSEG23zPQ==\n",
+        "-----END CERTIFICATE-----\n",
     );
 
     #[test]
@@ -795,7 +817,8 @@ mod tests {
         let ders = parse_cert_file(pem.as_bytes()).unwrap();
         assert_eq!(ders.len(), 2);
         for d in &ders {
-            Certificate::from_der(d).expect("каждый PEM-блок должен быть валидным DER-сертификатом");
+            Certificate::from_der(d)
+                .expect("каждый PEM-блок должен быть валидным DER-сертификатом");
         }
     }
 
@@ -828,7 +851,7 @@ mod ec_point_tests {
     fn ec_point_bytes_unwraps_der_octet_string() {
         // Сырая SEC1-точка P-256: 04 || X || Y (65 байт).
         let point: Vec<u8> = std::iter::once(0x04)
-            .chain(std::iter::repeat(0xAA).take(64))
+            .chain(std::iter::repeat_n(0xAA, 64))
             .collect();
         assert_eq!(ec_point_bytes(&point), point);
         // DER OCTET STRING (0x04, len=0x41) с той же точкой — формат SoftHSM.

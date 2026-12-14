@@ -49,11 +49,11 @@ pub mod point;
 pub mod sign;
 pub mod streebog;
 
-pub use params::{CurveParams, Ctx, GOST_256_PARAM_SET_A, PARAM_SET_A_OID};
+pub use params::{Ctx, CurveParams, GOST_256_PARAM_SET_A, PARAM_SET_A_OID};
 pub use point::Point;
 pub use sign::{
     digest_to_e, parse_signature, sign, sign_with_k, verify, PublicKey, SecretKey, DIGEST_LEN,
-    KEY_LEN, PUBLIC_KEY_256_OID, SIGN_256_OID, SIGNATURE_LEN,
+    KEY_LEN, PUBLIC_KEY_256_OID, SIGNATURE_LEN, SIGN_256_OID,
 };
 pub use streebog::{streebog256, STREEBOG256_OID};
 
@@ -121,7 +121,7 @@ mod tests {
 
     fn unhex(s: &str) -> Vec<u8> {
         let clean: String = s.chars().filter(|c| !c.is_whitespace()).collect();
-        assert!(clean.len() % 2 == 0, "нечётная длина hex");
+        assert!(clean.len().is_multiple_of(2), "нечётная длина hex");
         (0..clean.len() / 2)
             .map(|i| u8::from_str_radix(&clean[2 * i..2 * i + 2], 16).expect("hex"))
             .collect()
@@ -286,8 +286,14 @@ mod tests {
         );
 
         // На проводе: сначала s, затем r (RFC 9215 §2).
-        assert_eq!(&sig[..32], arr32("01456C64BA4642A1653C235A98A60249BCD6D3F746B631DF928014F6C5BF9C40").as_slice());
-        assert_eq!(&sig[32..], arr32("41AA28D2F1AB148280CD9ED56FEDA41974053554A42767B83AD043FD39DC0493").as_slice());
+        assert_eq!(
+            &sig[..32],
+            arr32("01456C64BA4642A1653C235A98A60249BCD6D3F746B631DF928014F6C5BF9C40").as_slice()
+        );
+        assert_eq!(
+            &sig[32..],
+            arr32("41AA28D2F1AB148280CD9ED56FEDA41974053554A42767B83AD043FD39DC0493").as_slice()
+        );
     }
 
     #[test]
@@ -340,7 +346,10 @@ mod tests {
 
         let mut bad_digest = digest;
         bad_digest[0] ^= 1;
-        assert!(!verify(&bad_digest, &pk, &sig, c), "искажённый дайджест принят");
+        assert!(
+            !verify(&bad_digest, &pk, &sig, c),
+            "искажённый дайджест принят"
+        );
     }
 
     #[test]
@@ -372,7 +381,10 @@ mod tests {
 
             // Подпись не должна проходить под другим ключом.
             let other = SecretKey::generate(c, &mut rng).public_key(c);
-            assert!(!verify(&digest, &other, &sig, c), "подпись прошла под чужим ключом");
+            assert!(
+                !verify(&digest, &other, &sig, c),
+                "подпись прошла под чужим ключом"
+            );
 
             // r, s строго в [1, q−1].
             let (r, s) = parse_signature(&sig);
@@ -394,14 +406,21 @@ mod tests {
         let pk = sk.public_key(c);
         let sig = sign(&digest, &sk, c, &mut rng);
 
-        assert!(verify(&digest, &pk, &sig, c), "E2E-KAT: подпись M2 не проверилась");
+        assert!(
+            verify(&digest, &pk, &sig, c),
+            "E2E-KAT: подпись M2 не проверилась"
+        );
 
         // α = int(digest,'little') mod q — как в RFC 7091 §5.3/§6.1 и в
         // gost-engine (BN_lebin2bn). Big-endian-прочтение дало бы другое число:
         // именно оно раньше ломало проверку подписи третьим арбитром.
         let ctx = c.ctx();
         let e_le = BigUint::from_bytes_le(&digest) % &ctx.q;
-        assert_eq!(digest_to_e(&digest, c), e_le, "α = int(digest,'little') mod q");
+        assert_eq!(
+            digest_to_e(&digest, c),
+            e_le,
+            "α = int(digest,'little') mod q"
+        );
         let e_be = BigUint::from_bytes_be(&digest) % &ctx.q;
         assert_ne!(e_be, e_le, "α не должен читаться как big-endian");
     }

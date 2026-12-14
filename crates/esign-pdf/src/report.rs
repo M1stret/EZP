@@ -4,8 +4,8 @@
 //! канву (ab_glyph), страница вставляется в PDF как изображение.
 //! Профессионально выглядит, открывается в любом просмотрщике.
 
-use ab_glyph::{Font, FontRef, PxScale, ScaleFont, point};
-use lopdf::{Object, dictionary};
+use ab_glyph::{point, Font, FontRef, PxScale, ScaleFont};
+use lopdf::{dictionary, Object};
 
 /// Пункты A4.
 const PAGE_W: u32 = 595;
@@ -44,7 +44,11 @@ impl Canvas {
     fn new() -> Self {
         let w = (PAGE_W as f32 * SCALE) as u32;
         let h = (PAGE_H as f32 * SCALE) as u32;
-        Canvas { w, h, px: vec![255u8; (w * h * 3) as usize] }
+        Canvas {
+            w,
+            h,
+            px: vec![255u8; (w * h * 3) as usize],
+        }
     }
     fn blend(&mut self, x: i32, y: i32, a: f32, color: [u8; 3]) {
         if x < 0 || y < 0 || x >= self.w as i32 || y >= self.h as i32 {
@@ -123,7 +127,15 @@ fn wrap(font: &FontRef, px: PxScale, line: &str, max_w: f32) -> Vec<String> {
     out
 }
 
-fn draw_text(font: &FontRef, canvas: &mut Canvas, x: f32, y_baseline: f32, size_pt: f32, color: [u8; 3], s: &str) {
+fn draw_text(
+    font: &FontRef,
+    canvas: &mut Canvas,
+    x: f32,
+    y_baseline: f32,
+    size_pt: f32,
+    color: [u8; 3],
+    s: &str,
+) {
     let fs = size_pt * SCALE;
     let px = PxScale { x: fs, y: fs };
     let sf = font.as_scaled(px);
@@ -174,18 +186,19 @@ fn write_pdf(out: &std::path::Path, pages: Vec<PageDoc>) -> Result<(), String> {
             "BitsPerComponent" => Object::Integer(8),
         };
         let mut stream = lopdf::Stream::new(img_dict, page.rgb.clone());
-        stream.compress().map_err(|e| format!("сжатие изображения: {e}"))?;
+        stream
+            .compress()
+            .map_err(|e| format!("сжатие изображения: {e}"))?;
         doc.objects.insert(img_id, Object::Stream(stream));
 
         let name = format!("Im{}", i + 1);
-        let content = format!(
-            "q {} 0 0 {} 0 0 cm /{} Do Q\n",
-            PAGE_W, PAGE_H, name
-        )
-        .into_bytes();
+        let content = format!("q {} 0 0 {} 0 0 cm /{} Do Q\n", PAGE_W, PAGE_H, name).into_bytes();
         let mut content_stream = lopdf::Stream::new(dictionary! {}, content);
-        content_stream.compress().map_err(|e| format!("сжатие содержимого: {e}"))?;
-        doc.objects.insert(content_id, Object::Stream(content_stream));
+        content_stream
+            .compress()
+            .map_err(|e| format!("сжатие содержимого: {e}"))?;
+        doc.objects
+            .insert(content_id, Object::Stream(content_stream));
 
         let page_dict = dictionary! {
             "Type" => "Page",
@@ -217,7 +230,8 @@ fn write_pdf(out: &std::path::Path, pages: Vec<PageDoc>) -> Result<(), String> {
         "Type" => "Catalog",
         "Pages" => Object::Reference(pages_id),
     };
-    doc.objects.insert(catalog_id, Object::Dictionary(catalog_dict));
+    doc.objects
+        .insert(catalog_id, Object::Dictionary(catalog_dict));
     doc.trailer.set("Root", catalog_id);
     doc.save(out).map_err(|e| format!("сохранение PDF: {e}"))?;
     Ok(())
@@ -230,7 +244,10 @@ pub fn write_text_pdf(out: &std::path::Path, title: &str, lines: &[String]) -> R
     let font_bytes = crate::stamp::find_font(&esign_core::config::Config::default())?;
     let font = FontRef::try_from_slice_and_index(&font_bytes, 0)
         .map_err(|e| format!("не удалось прочитать шрифт: {e}"))?;
-    let px_body = PxScale { x: BODY_PT * SCALE, y: BODY_PT * SCALE };
+    let px_body = PxScale {
+        x: BODY_PT * SCALE,
+        y: BODY_PT * SCALE,
+    };
     let max_text_w = (PAGE_W as f32 - MARGIN_X * 2.0) * SCALE / SCALE; // в pt
     let mut pages: Vec<PageDoc> = Vec::new();
     let mut canvas = Canvas::new();
@@ -258,8 +275,15 @@ pub fn write_text_pdf(out: &std::path::Path, title: &str, lines: &[String]) -> R
         let tone = if raw == RULE {
             Tone::Accent
         } else if raw.starts_with("ИТОГ") {
-            if raw.contains("ВЕРНА") || raw.contains("ОК") || raw.contains("OK") { Tone::Good } else { Tone::Bad }
-        } else if raw.starts_with("  НАРУШЕНА") || raw.contains("НАРУШЕНА!") || raw.contains("ОТОЗВАН") {
+            if raw.contains("ВЕРНА") || raw.contains("ОК") || raw.contains("OK") {
+                Tone::Good
+            } else {
+                Tone::Bad
+            }
+        } else if raw.starts_with("  НАРУШЕНА")
+            || raw.contains("НАРУШЕНА!")
+            || raw.contains("ОТОЗВАН")
+        {
             Tone::Bad
         } else {
             Tone::Normal

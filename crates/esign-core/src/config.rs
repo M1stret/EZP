@@ -11,6 +11,7 @@ use crate::{CoreError, Result};
 /// PIN здесь не хранится — он вводится при каждом подписании и живёт только в памяти.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
+#[derive(Default)]
 pub struct TokenPrefs {
     /// Если включено, кнопка «Подписать» использует ключ на токене, а не cert.pfx.
     pub enabled: bool,
@@ -22,18 +23,6 @@ pub struct TokenPrefs {
     pub slot: String,
     /// Необязательный файл сертификата (PEM/DER), если сертификат не читается с токена.
     pub cert_path: String,
-}
-
-impl Default for TokenPrefs {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            module: String::new(),
-            key_label: String::new(),
-            slot: String::new(),
-            cert_path: String::new(),
-        }
-    }
 }
 
 /// Настройки подписи. Поля 1-в-1 как в Python `config.json`.
@@ -158,7 +147,12 @@ where
             "stamp_box: ожидается массив из 4 конечных чисел",
         ));
     }
-    Ok([v[0].round() as i64, v[1].round() as i64, v[2].round() as i64, v[3].round() as i64])
+    Ok([
+        v[0].round() as i64,
+        v[1].round() as i64,
+        v[2].round() as i64,
+        v[3].round() as i64,
+    ])
 }
 
 fn default_stamp_box() -> [i64; 4] {
@@ -271,14 +265,13 @@ impl Config {
             return Ok(Self::default());
         }
         let text = std::fs::read_to_string(&path)?;
-        serde_json::from_str(&text)
-            .map_err(|e| CoreError::Config(format!("{path:?}: {e}")))
+        serde_json::from_str(&text).map_err(|e| CoreError::Config(format!("{path:?}: {e}")))
     }
 
     pub fn save(&self) -> Result<()> {
         ensure_data_dir()?;
-        let text = serde_json::to_string_pretty(self)
-            .map_err(|e| CoreError::Config(e.to_string()))?;
+        let text =
+            serde_json::to_string_pretty(self).map_err(|e| CoreError::Config(e.to_string()))?;
         std::fs::write(Self::config_path(), text + "\n")?;
         Ok(())
     }
@@ -378,11 +371,20 @@ mod tests {
     fn stamp_box_floats_are_rounded_instead_of_failing() {
         // Регрессия: GUI отправлял дробные pt (28.7) → «invalid type: floating point '28.7', expected i64»,
         // настройки (включая логотип и позицию штампа) не сохранялись вовсе.
-        let cfg: Config = serde_json::from_str(r#"{"common_name":"T","organization":"O","stamp_box":[40.4, 56.6, 244.0, 140.2]}"#).unwrap();
+        let cfg: Config = serde_json::from_str(
+            r#"{"common_name":"T","organization":"O","stamp_box":[40.4, 56.6, 244.0, 140.2]}"#,
+        )
+        .unwrap();
         assert_eq!(cfg.stamp_box, [40, 57, 244, 140]);
-        let cfg: Config = serde_json::from_str(r#"{"common_name":"T","organization":"O","stamp_box":[40, 56, 244, 140]}"#).unwrap();
+        let cfg: Config = serde_json::from_str(
+            r#"{"common_name":"T","organization":"O","stamp_box":[40, 56, 244, 140]}"#,
+        )
+        .unwrap();
         assert_eq!(cfg.stamp_box, [40, 56, 244, 140]);
-        assert!(serde_json::from_str::<Config>(r#"{"common_name":"T","organization":"O","stamp_box":[1, 2, 3]}"#).is_err());
+        assert!(serde_json::from_str::<Config>(
+            r#"{"common_name":"T","organization":"O","stamp_box":[1, 2, 3]}"#
+        )
+        .is_err());
     }
 
     #[test]

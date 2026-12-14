@@ -28,6 +28,7 @@ fn data_dir(name: &str) -> (std::sync::MutexGuard<'static, ()>, std::path::PathB
 }
 
 #[test]
+#[allow(clippy::field_reassign_with_default)] // настройки читаются по шагам, литерал был бы нечитаем
 fn sign_and_verify_pdf_with_gost_key() {
     let (_lock, dir) = data_dir("sign");
 
@@ -54,8 +55,8 @@ fn sign_and_verify_pdf_with_gost_key() {
     assert!(src.exists(), "нет тестового PDF: {}", src.display());
     let dst = dir.join("demo_signed_gost.pdf");
 
-    let result = esign_pdf::sign_one_gost(&src, &dst, &cfg, true, false)
-        .expect("подпись PDF ГОСТ-ключом");
+    let result =
+        esign_pdf::sign_one_gost(&src, &dst, &cfg, true, false).expect("подпись PDF ГОСТ-ключом");
     assert!(dst.exists(), "подписанный файл не создан");
     assert_eq!(result.pades, "B-B");
     assert!(result.invisible, "ожидалась невидимая подпись");
@@ -80,10 +81,14 @@ fn sign_and_verify_pdf_with_gost_key() {
         "свой ГОСТ-сертификат из cert/cert.pem должен считаться доверенным"
     );
     assert_eq!(sig.matched_by.as_deref(), Some("ваш cert.pem"));
-    assert!(check.ok, "подписанный своим ключом PDF должен проверяться как ok");
+    assert!(
+        check.ok,
+        "подписанный своим ключом PDF должен проверяться как ok"
+    );
 }
 
 #[test]
+#[allow(clippy::field_reassign_with_default)] // см. выше
 fn tampered_gost_pdf_is_reported_broken() {
     let (_lock, dir) = data_dir("tamper");
 

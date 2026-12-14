@@ -40,7 +40,9 @@ fn user_pin() -> String {
 }
 
 fn slot_id() -> Option<u64> {
-    std::env::var("ESIGN_TEST_PKCS11_SLOT").ok().map(|s| s.parse().unwrap())
+    std::env::var("ESIGN_TEST_PKCS11_SLOT")
+        .ok()
+        .map(|s| s.parse().unwrap())
 }
 
 fn spec(key_label: &str) -> TokenSpec {
@@ -64,12 +66,18 @@ fn open_user_session() -> Session {
     }
     let slots = pkcs11.get_slots_with_token().expect("слоты");
     let slot = match slot_id() {
-        Some(id) => slots.into_iter().find(|s| s.id() == id).expect("слот из ESIGN_TEST_PKCS11_SLOT"),
+        Some(id) => slots
+            .into_iter()
+            .find(|s| s.id() == id)
+            .expect("слот из ESIGN_TEST_PKCS11_SLOT"),
         None => slots.into_iter().next().expect("нет слотов с токеном"),
     };
     let session = pkcs11.open_rw_session(slot).expect("сессия");
     session
-        .login(UserType::User, Some(&AuthPin::new(user_pin().into_boxed_str())))
+        .login(
+            UserType::User,
+            Some(&AuthPin::new(user_pin().into_boxed_str())),
+        )
         .expect("вход по PIN");
     session
 }
@@ -235,7 +243,9 @@ fn cert_der(session: &Session, kind: TokenKeyKind, label: &str, _id: &[u8]) -> V
     }
     impl std::error::Error for SignError {}
 
-    impl<'a> Signer<rsa::pkcs1v15::Signature> for TokenSigner<'a, rsa::RsaPublicKey, rsa::pkcs1v15::Signature> {
+    impl<'a> Signer<rsa::pkcs1v15::Signature>
+        for TokenSigner<'a, rsa::RsaPublicKey, rsa::pkcs1v15::Signature>
+    {
         fn try_sign(&self, msg: &[u8]) -> Result<rsa::pkcs1v15::Signature, signature::Error> {
             let raw = self
                 .session
@@ -246,7 +256,9 @@ fn cert_der(session: &Session, kind: TokenKeyKind, label: &str, _id: &[u8]) -> V
         }
     }
 
-    impl<'a> Signer<p256::ecdsa::DerSignature> for TokenSigner<'a, p256::ecdsa::VerifyingKey, p256::ecdsa::DerSignature> {
+    impl<'a> Signer<p256::ecdsa::DerSignature>
+        for TokenSigner<'a, p256::ecdsa::VerifyingKey, p256::ecdsa::DerSignature>
+    {
         fn try_sign(&self, msg: &[u8]) -> Result<p256::ecdsa::DerSignature, signature::Error> {
             use sha2::Digest;
             let digest = sha2::Sha256::digest(msg);
@@ -274,7 +286,8 @@ fn cert_der(session: &Session, kind: TokenKeyKind, label: &str, _id: &[u8]) -> V
     let material = public_key_material(session, label, kind);
     let name = Name::from_str("CN=ezp-softhsm-e2e,O=EZP Test").expect("DN");
     let serial = SerialNumber::from(0x6570u32);
-    let validity = Validity::from_now(std::time::Duration::from_secs(365 * 24 * 3600)).expect("validity");
+    let validity =
+        Validity::from_now(std::time::Duration::from_secs(365 * 24 * 3600)).expect("validity");
     let profile = Profile::Leaf {
         issuer: name.clone(),
         enable_key_agreement: false,
@@ -310,7 +323,7 @@ fn cert_der(session: &Session, kind: TokenKeyKind, label: &str, _id: &[u8]) -> V
                 _ => panic!("атрибуты EC"),
             };
             let vk = ec_verifying_key(&point);
-            let spki = SubjectPublicKeyInfoOwned::from_key(vk.clone()).expect("SPKI EC");
+            let spki = SubjectPublicKeyInfoOwned::from_key(vk).expect("SPKI EC");
             let signer = TokenSigner {
                 session,
                 vk,
@@ -381,8 +394,7 @@ fn case(kind: TokenKeyKind, label: &str, id: &[u8]) {
         let parsed = x509_cert::Certificate::from_der(&cert).expect("сертификат читается");
         eprintln!(
             "e2e {label}: сертификат {}, ключ {}",
-            parsed.tbs_certificate.subject,
-            kind
+            parsed.tbs_certificate.subject, kind
         );
         let _ = session.logout();
     }
@@ -412,12 +424,14 @@ fn case(kind: TokenKeyKind, label: &str, id: &[u8]) {
     let sig_path = target.with_file_name("document.bin.sig");
     assert!(sig_path.exists(), "файл .sig не создан");
 
-    let verify = esign_core::cms::verify_detached(&cfg, &target, &sig_path).expect("verify_detached");
+    let verify =
+        esign_core::cms::verify_detached(&cfg, &target, &sig_path).expect("verify_detached");
     assert!(verify.ok, "отсоединённая подпись не сошлась");
 
     // 4. Подделка данных ломает проверку.
     std::fs::write(&target, b"forged payload").unwrap();
-    let verify_bad = esign_core::cms::verify_detached(&cfg, &target, &sig_path).expect("verify_detached forged");
+    let verify_bad =
+        esign_core::cms::verify_detached(&cfg, &target, &sig_path).expect("verify_detached forged");
     assert!(!verify_bad.ok, "подпись сошлась на подменённых данных!");
 
     // 5. Inventory (с логином) показывает ключи и сертификаты.

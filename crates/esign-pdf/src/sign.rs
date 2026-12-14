@@ -38,7 +38,11 @@ fn count_existing_signatures(bytes: &[u8]) -> usize {
                     o.as_dict()
                         .ok()
                         .and_then(|d| d.get(b"Type").ok())
-                        .and_then(|t| t.as_name().ok().map(|n| n == b"Sig" || n == b"DocTimeStamp"))
+                        .and_then(|t| {
+                            t.as_name()
+                                .ok()
+                                .map(|n| n == b"Sig" || n == b"DocTimeStamp")
+                        })
                         .unwrap_or(false)
                 })
                 .count()
@@ -99,7 +103,14 @@ pub fn sign_one(
     invisible: bool,
     allow_active: bool,
 ) -> Result<SignResult> {
-    sign_one_impl(src, dst, cfg, invisible, allow_active, SigningKey::Pfx(password))
+    sign_one_impl(
+        src,
+        dst,
+        cfg,
+        invisible,
+        allow_active,
+        SigningKey::Pfx(password),
+    )
 }
 
 /// Подписать `src` → `dst` ключом на токене (PKCS#11); закрытый ключ не покидает устройство.
@@ -112,7 +123,14 @@ pub fn sign_one_external(
     invisible: bool,
     allow_active: bool,
 ) -> Result<SignResult> {
-    sign_one_impl(src, dst, cfg, invisible, allow_active, SigningKey::Token(token))
+    sign_one_impl(
+        src,
+        dst,
+        cfg,
+        invisible,
+        allow_active,
+        SigningKey::Token(token),
+    )
 }
 
 /// Подписать `src` → `dst` ГОСТ-ключом (ГОСТ Р 34.10-2012-256 + Стрибог-256).
@@ -189,7 +207,10 @@ fn sign_one_impl(
         Some(build_appearance(cfg, src)?)
     };
 
-    let prior_sigs = std::fs::read(src).ok().map(|b| count_existing_signatures(&b)).unwrap_or(0);
+    let prior_sigs = std::fs::read(src)
+        .ok()
+        .map(|b| count_existing_signatures(&b))
+        .unwrap_or(0);
     let docmdp = if cfg.docmdp_no_changes && prior_sigs == 0 {
         Some(1u8)
     } else {
@@ -213,7 +234,11 @@ fn sign_one_impl(
         },
         signing_time: None, // pdf_signer сам пишет текущее UTC
         appearance,
-        tsa_url: if tsa_url.is_empty() { None } else { Some(tsa_url.clone()) },
+        tsa_url: if tsa_url.is_empty() {
+            None
+        } else {
+            Some(tsa_url.clone())
+        },
         pades_level,
         docmdp,
     };
@@ -242,7 +267,11 @@ fn sign_one_impl(
     let key_detail = match &key {
         SigningKey::Pfx(_) => String::new(),
         SigningKey::Token(session) => {
-            format!(" token={} slot={}", session.token_label(), session.slot_id())
+            format!(
+                " token={} slot={}",
+                session.token_label(),
+                session.slot_id()
+            )
         }
         SigningKey::Gost(_) => " algo=gost2012-256".to_string(),
     };
@@ -253,7 +282,11 @@ fn sign_one_impl(
             &dst.to_string_lossy(),
             &sig_hash,
             "ok",
-            &format!("invisible={invisible} tsa={} pades={pades_name} docmdp={}{key_detail}", !tsa_url.is_empty(), docmdp.map(|_| "P1").unwrap_or("нет")),
+            &format!(
+                "invisible={invisible} tsa={} pades={pades_name} docmdp={}{key_detail}",
+                !tsa_url.is_empty(),
+                docmdp.map(|_| "P1").unwrap_or("нет")
+            ),
             Some(cfg),
         );
     }
@@ -278,7 +311,10 @@ fn build_appearance(cfg: &Config, src: &Path) -> Result<Appearance> {
         .unwrap_or(1)
         .max(1);
     let page = crate::stamp::page_number(cfg, total_pages).map_err(PdfError::Sign)?;
-    let (mut x, mut y) = (cfg.stamp_box[0].max(0) as f64, cfg.stamp_box[1].max(0) as f64);
+    let (mut x, mut y) = (
+        cfg.stamp_box[0].max(0) as f64,
+        cfg.stamp_box[1].max(0) as f64,
+    );
     if let Some((pw, ph)) = page_size(src, page) {
         if x + w as f64 > pw {
             x = (pw - w as f64).max(0.0);
@@ -309,7 +345,8 @@ pub fn page_info(src: &Path, page_no: usize) -> std::result::Result<(f64, f64, u
     let pages = doc.get_pages();
     let total = pages.len().max(1);
     let n = page_no.clamp(1, total);
-    let (w, h) = page_size(src, n).ok_or_else(|| "не удалось определить размер страницы (MediaBox)".to_string())?;
+    let (w, h) = page_size(src, n)
+        .ok_or_else(|| "не удалось определить размер страницы (MediaBox)".to_string())?;
     Ok((w, h, total))
 }
 
@@ -330,7 +367,11 @@ fn page_size(src: &Path, page_no: usize) -> Option<(f64, f64)> {
         .iter()
         .take(4)
         .map(|o| {
-            o.as_f32().ok().map(f64::from).or_else(|| o.as_i64().ok().map(|v| v as f64)).unwrap_or(0.0)
+            o.as_f32()
+                .ok()
+                .map(f64::from)
+                .or_else(|| o.as_i64().ok().map(|v| v as f64))
+                .unwrap_or(0.0)
         })
         .collect();
     if nums.len() == 4 {

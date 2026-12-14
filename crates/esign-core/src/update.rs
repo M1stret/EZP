@@ -76,7 +76,13 @@ pub fn check_for_update() -> crate::Result<UpdateInfo> {
         .unwrap_or("")
         .to_string();
     let update_available = version_cmp(&latest, &current) == std::cmp::Ordering::Greater;
-    Ok(UpdateInfo { current, latest, update_available, url, notes })
+    Ok(UpdateInfo {
+        current,
+        latest,
+        update_available,
+        url,
+        notes,
+    })
 }
 
 #[cfg(test)]

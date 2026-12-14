@@ -112,7 +112,10 @@ pub fn check_pdf(pdf_path: &Path, cfg: &Config) -> Result<PdfCheckResult> {
         );
     }
 
-    Ok(PdfCheckResult { ok, signatures: infos })
+    Ok(PdfCheckResult {
+        ok,
+        signatures: infos,
+    })
 }
 
 /// (ByteRange, отпечаток SHA-256 сертификата подписанта) для каждой подписи.
@@ -122,7 +125,7 @@ fn signer_fingerprints(pdf_path: &Path) -> Vec<([i64; 4], String)> {
         Err(_) => return Vec::new(),
     };
     let mut out = Vec::new();
-    for (_id, obj) in doc.objects.iter() {
+    for obj in doc.objects.values() {
         let dict = match obj {
             lopdf::Object::Dictionary(d) => d,
             _ => continue,

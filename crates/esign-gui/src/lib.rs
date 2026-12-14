@@ -182,10 +182,14 @@ fn validate_config(cfg: &Config) -> Result<(), String> {
     if cfg.stamp_font_size == 0 || cfg.stamp_font_size > 48 {
         return Err("stamp_font_size должен быть 1–48.".into());
     }
-    if !cfg.tsa_url.is_empty() && !(cfg.tsa_url.starts_with("http://") || cfg.tsa_url.starts_with("https://")) {
+    if !cfg.tsa_url.is_empty()
+        && !(cfg.tsa_url.starts_with("http://") || cfg.tsa_url.starts_with("https://"))
+    {
         return Err("tsa_url должен начинаться с http:// или https://".into());
     }
-    if !cfg.verify_url.is_empty() && !(cfg.verify_url.starts_with("http://") || cfg.verify_url.starts_with("https://")) {
+    if !cfg.verify_url.is_empty()
+        && !(cfg.verify_url.starts_with("http://") || cfg.verify_url.starts_with("https://"))
+    {
         return Err("verify_url должен начинаться с http:// или https://".into());
     }
     if !cfg.email.is_empty() && !cfg.email.contains('@') {
@@ -200,7 +204,9 @@ fn validate_config(cfg: &Config) -> Result<(), String> {
         }
         let slot = cfg.token.slot.trim();
         if !slot.is_empty() && slot.parse::<u64>().is_err() {
-            return Err(format!("Токен: слот «{slot}» — не число (пусто — первый со вставленным токеном)."));
+            return Err(format!(
+                "Токен: слот «{slot}» — не число (пусто — первый со вставленным токеном)."
+            ));
         }
         let cert = cfg.token.cert_path.trim();
         if !cert.is_empty() && !std::path::Path::new(cert).is_file() {
@@ -229,7 +235,10 @@ fn cert_status(state: State<'_, AppState>) -> CertStatus {
 }
 
 #[tauri::command]
-async fn generate_cert(state: State<'_, AppState>, password: Option<String>) -> Result<esign_core::certgen::CertInfo, String> {
+async fn generate_cert(
+    state: State<'_, AppState>,
+    password: Option<String>,
+) -> Result<esign_core::certgen::CertInfo, String> {
     let cfg = state.cfg.lock().unwrap().clone();
     let pw_for_task = password.clone();
     let info = tauri::async_runtime::spawn_blocking(move || {
@@ -276,7 +285,14 @@ async fn sign_pdf(
         )),
     };
     tauri::async_runtime::spawn_blocking(move || {
-        sign_one(&src, &dst, &cfg, password.as_deref(), invisible, allow_active)
+        sign_one(
+            &src,
+            &dst,
+            &cfg,
+            password.as_deref(),
+            invisible,
+            allow_active,
+        )
     })
     .await
     .map_err(err)?
@@ -311,64 +327,91 @@ fn run_batch(
     if !folder.is_dir() {
         return Err("Это не папка.".into());
     }
-        let out_dir = folder.join("signed");
-        std::fs::create_dir_all(&out_dir).map_err(err)?;
-        let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(&folder)
-            .map_err(err)?
-            .flatten()
-            .map(|e| e.path())
-            .filter(|p| p.extension().map(|e| e == "pdf").unwrap_or(false))
-            .filter(|p| !p.file_stem().unwrap_or_default().to_string_lossy().ends_with("_signed"))
-            .collect();
-        files.sort();
-        let mut report = BatchReport {
-            done: 0,
-            skipped: 0,
-            failed: 0,
-            out_dir: out_dir.to_string_lossy().into_owned(),
-            report_path: String::new(),
-            items: Vec::new(),
-        };
-        let total = files.len();
-        let mut txt = format!(
-            "ОТЧЁТ О ПАКЕТНОМ ПОДПИСАНИИ\nПапка   : {}\nНачато  : {} (UTC)\n\n",
-            folder.display(),
-            chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ")
-        );
-        for (i, src) in files.iter().enumerate() {
-            let name = src.file_name().unwrap_or_default().to_string_lossy().into_owned();
-            let dst = out_dir.join(format!(
-                "{}_signed.pdf",
-                src.file_stem().unwrap_or_default().to_string_lossy()
-            ));
-            let item = match sign(src, &dst) {
-                Ok(_) => {
-                    report.done += 1;
-                    txt.push_str(&format!("{name} | OK\n"));
-                    BatchItem { name: name.clone(), status: "ok".into(), message: format!("PAdES, {}", dst.display()), output: dst.to_string_lossy().into_owned() }
-                }
-                Err(esign_pdf::PdfError::ActiveContent(f)) => {
-                    report.skipped += 1;
-                    txt.push_str(&format!("{name} | АКТИВНОЕ СОДЕРЖИМОЕ\n"));
-                    BatchItem { name: name.clone(), status: "active".into(), message: format!("активное содержимое: {f}"), output: String::new() }
-                }
-                Err(e) => {
-                    report.failed += 1;
-                    txt.push_str(&format!("{name} | ОШИБКА: {e}\n"));
-                    BatchItem { name: name.clone(), status: "error".into(), message: e.to_string(), output: String::new() }
-                }
-            };
-            report.items.push(item);
-            let _ = app.emit("batch-progress", serde_json::json!({ "done": i + 1, "total": total }));
-        }
-        txt.push_str(&format!(
-            "\nИтого: подписано {}, пропущено {}, ошибок {}\n",
-            report.done, report.skipped, report.failed
+    let out_dir = folder.join("signed");
+    std::fs::create_dir_all(&out_dir).map_err(err)?;
+    let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(&folder)
+        .map_err(err)?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().map(|e| e == "pdf").unwrap_or(false))
+        .filter(|p| {
+            !p.file_stem()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .ends_with("_signed")
+        })
+        .collect();
+    files.sort();
+    let mut report = BatchReport {
+        done: 0,
+        skipped: 0,
+        failed: 0,
+        out_dir: out_dir.to_string_lossy().into_owned(),
+        report_path: String::new(),
+        items: Vec::new(),
+    };
+    let total = files.len();
+    let mut txt = format!(
+        "ОТЧЁТ О ПАКЕТНОМ ПОДПИСАНИИ\nПапка   : {}\nНачато  : {} (UTC)\n\n",
+        folder.display(),
+        chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ")
+    );
+    for (i, src) in files.iter().enumerate() {
+        let name = src
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        let dst = out_dir.join(format!(
+            "{}_signed.pdf",
+            src.file_stem().unwrap_or_default().to_string_lossy()
         ));
-        let report_path = out_dir.join("_batch_report.txt");
-        let _ = std::fs::write(&report_path, &txt);
-        report.report_path = report_path.to_string_lossy().into_owned();
-        Ok(report)
+        let item = match sign(src, &dst) {
+            Ok(_) => {
+                report.done += 1;
+                txt.push_str(&format!("{name} | OK\n"));
+                BatchItem {
+                    name: name.clone(),
+                    status: "ok".into(),
+                    message: format!("PAdES, {}", dst.display()),
+                    output: dst.to_string_lossy().into_owned(),
+                }
+            }
+            Err(esign_pdf::PdfError::ActiveContent(f)) => {
+                report.skipped += 1;
+                txt.push_str(&format!("{name} | АКТИВНОЕ СОДЕРЖИМОЕ\n"));
+                BatchItem {
+                    name: name.clone(),
+                    status: "active".into(),
+                    message: format!("активное содержимое: {f}"),
+                    output: String::new(),
+                }
+            }
+            Err(e) => {
+                report.failed += 1;
+                txt.push_str(&format!("{name} | ОШИБКА: {e}\n"));
+                BatchItem {
+                    name: name.clone(),
+                    status: "error".into(),
+                    message: e.to_string(),
+                    output: String::new(),
+                }
+            }
+        };
+        report.items.push(item);
+        let _ = app.emit(
+            "batch-progress",
+            serde_json::json!({ "done": i + 1, "total": total }),
+        );
+    }
+    txt.push_str(&format!(
+        "\nИтого: подписано {}, пропущено {}, ошибок {}\n",
+        report.done, report.skipped, report.failed
+    ));
+    let report_path = out_dir.join("_batch_report.txt");
+    let _ = std::fs::write(&report_path, &txt);
+    report.report_path = report_path.to_string_lossy().into_owned();
+    Ok(report)
 }
 
 #[tauri::command]
@@ -420,18 +463,21 @@ async fn sign_batch_token(
 fn token_spec_from_cfg(cfg: &Config) -> Result<esign_core::pkcs11::TokenSpec, String> {
     let module = cfg.token.module.trim();
     if module.is_empty() {
-        return Err("В настройках не указан путь к модулю PKCS#11 (раздел «Токен (PKCS#11)»).".into());
+        return Err(
+            "В настройках не указан путь к модулю PKCS#11 (раздел «Токен (PKCS#11)»).".into(),
+        );
     }
     let key_label = cfg.token.key_label.trim();
     if key_label.is_empty() {
-        return Err("В настройках не указана метка закрытого ключа (раздел «Токен (PKCS#11)»).".into());
+        return Err(
+            "В настройках не указана метка закрытого ключа (раздел «Токен (PKCS#11)»).".into(),
+        );
     }
     let slot = match cfg.token.slot.trim() {
         "" => None,
-        s => Some(
-            s.parse::<u64>()
-                .map_err(|_| format!("Слот «{s}» — не число. Оставьте пустым для первого слота с токеном."))?,
-        ),
+        s => Some(s.parse::<u64>().map_err(|_| {
+            format!("Слот «{s}» — не число. Оставьте пустым для первого слота с токеном.")
+        })?),
     };
     let cert_path = match cfg.token.cert_path.trim() {
         "" => None,
@@ -447,7 +493,10 @@ fn token_spec_from_cfg(cfg: &Config) -> Result<esign_core::pkcs11::TokenSpec, St
 
 /// Открыть сессию токена: PIN нужен один раз на операцию (пакет — один вход).
 /// PIN не сохраняется — живёт только в lock-памяти SecretHolder и зануляется при выходе.
-fn open_token_session(cfg: &Config, pin: Option<String>) -> Result<esign_core::pkcs11::TokenSession, String> {
+fn open_token_session(
+    cfg: &Config,
+    pin: Option<String>,
+) -> Result<esign_core::pkcs11::TokenSession, String> {
     let spec = token_spec_from_cfg(cfg)?;
     let pin = pin
         .map(|p| p.trim_end_matches(['\r', '\n']).to_string())
@@ -461,7 +510,11 @@ fn open_token_session(cfg: &Config, pin: Option<String>) -> Result<esign_core::p
 /// Инвентаризация модуля для кнопки «Проверить модуль» в настройках.
 /// Без PIN — слоты и сертификаты; с PIN — дополнительно метки закрытых ключей.
 #[tauri::command]
-async fn token_inventory(module: String, slot: Option<u64>, pin: Option<String>) -> Result<esign_core::pkcs11::TokenInventory, String> {
+async fn token_inventory(
+    module: String,
+    slot: Option<u64>,
+    pin: Option<String>,
+) -> Result<esign_core::pkcs11::TokenInventory, String> {
     let module = module.trim().to_string();
     if module.is_empty() {
         return Err("Укажите путь к модулю PKCS#11.".into());
@@ -483,10 +536,12 @@ async fn token_inventory(module: String, slot: Option<u64>, pin: Option<String>)
             h.set(&p);
             h
         });
-    tauri::async_runtime::spawn_blocking(move || esign_core::pkcs11::inventory(&spec, holder.as_ref()))
-        .await
-        .map_err(err)?
-        .map_err(err)
+    tauri::async_runtime::spawn_blocking(move || {
+        esign_core::pkcs11::inventory(&spec, holder.as_ref())
+    })
+    .await
+    .map_err(err)?
+    .map_err(err)
 }
 
 #[tauri::command]
@@ -579,7 +634,11 @@ async fn verify_pdf(path: String, state: State<'_, AppState>) -> Result<PdfCheck
 }
 
 #[tauri::command]
-async fn verify_file(path: String, sig_path: String, state: State<'_, AppState>) -> Result<esign_core::cms::DetachedVerifyResult, String> {
+async fn verify_file(
+    path: String,
+    sig_path: String,
+    state: State<'_, AppState>,
+) -> Result<esign_core::cms::DetachedVerifyResult, String> {
     let cfg = state.cfg.lock().unwrap().clone();
     let p = std::path::PathBuf::from(path);
     let s = std::path::PathBuf::from(sig_path);
@@ -641,13 +700,21 @@ fn pdf_page_info(path: String, page: i32) -> Result<PageInfo, String> {
     // лишнего парсинга почти нет).
     let (w0, h0, total) = esign_pdf::page_info(&p, 1)?;
     let _ = (w0, h0);
-    let resolved = esign_pdf::stamp::page_number(&{
-        let mut c = Config::default();
-        c.stamp_page = page;
-        c
-    }, total)?;
+    let resolved = esign_pdf::stamp::page_number(
+        &{
+            let mut c = Config::default();
+            c.stamp_page = page;
+            c
+        },
+        total,
+    )?;
     let (w, h, _) = esign_pdf::page_info(&p, resolved)?;
-    Ok(PageInfo { width: w, height: h, total_pages: total, page: resolved })
+    Ok(PageInfo {
+        width: w,
+        height: h,
+        total_pages: total,
+        page: resolved,
+    })
 }
 
 /// Скопировать публичный сертификат (cert.pem) — для установки в хранилище
@@ -717,7 +784,9 @@ fn install_root_cert(state: State<'_, AppState>) -> Result<String, String> {
 /// CN «Тестовый ключ», если ФИО не заполнено). Ключ сразу разблокируется.
 /// Годится для пробы; для реальных документов задайте свои данные в «Сертификате».
 #[tauri::command]
-async fn generate_test_cert(state: State<'_, AppState>) -> Result<esign_core::certgen::CertInfo, String> {
+async fn generate_test_cert(
+    state: State<'_, AppState>,
+) -> Result<esign_core::certgen::CertInfo, String> {
     let mut cfg = state.cfg.lock().unwrap().clone();
     if cfg.common_name.trim().is_empty() {
         cfg.common_name = "Тестовый ключ".to_string();
@@ -791,7 +860,10 @@ fn read_pdf_bytes(path: String) -> Result<String, String> {
     }
     let meta = std::fs::metadata(&p).map_err(err)?;
     if meta.len() > MAX_BYTES {
-        return Err(format!("PDF больше {} МБ — предпросмотр недоступен", MAX_BYTES / 1024 / 1024));
+        return Err(format!(
+            "PDF больше {} МБ — предпросмотр недоступен",
+            MAX_BYTES / 1024 / 1024
+        ));
     }
     let bytes = std::fs::read(&p).map_err(err)?;
     Ok(base64::engine::general_purpose::STANDARD.encode(bytes))
@@ -834,14 +906,19 @@ fn app_info(state: State<'_, AppState>) -> AppInfo {
 #[tauri::command]
 fn open_folder(path: String) -> Result<(), String> {
     let p = std::path::PathBuf::from(&path);
-    let dir = if p.is_file() { p.parent().map(|d| d.to_path_buf()).unwrap_or(p) } else { p };
+    let dir = if p.is_file() {
+        p.parent().map(|d| d.to_path_buf()).unwrap_or(p)
+    } else {
+        p
+    };
     #[cfg(target_os = "windows")]
     let cmd = std::process::Command::new("explorer").arg(&dir).spawn();
     #[cfg(target_os = "macos")]
     let cmd = std::process::Command::new("open").arg(&dir).spawn();
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     let cmd = std::process::Command::new("xdg-open").arg(&dir).spawn();
-    cmd.map(|_| ()).map_err(|e| format!("не удалось открыть папку: {e}"))
+    cmd.map(|_| ())
+        .map_err(|e| format!("не удалось открыть папку: {e}"))
 }
 
 #[derive(Serialize)]
@@ -861,9 +938,17 @@ fn file_meta(path: String) -> Result<FileMeta, String> {
         .ok()
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .and_then(|d| chrono::DateTime::from_timestamp(d.as_secs() as i64, 0))
-        .map(|dt| dt.with_timezone(&chrono::Local).format("%d.%m.%Y %H:%M").to_string())
+        .map(|dt| {
+            dt.with_timezone(&chrono::Local)
+                .format("%d.%m.%Y %H:%M")
+                .to_string()
+        })
         .unwrap_or_default();
-    Ok(FileMeta { size: md.len(), modified, is_dir: md.is_dir() })
+    Ok(FileMeta {
+        size: md.len(),
+        modified,
+        is_dir: md.is_dir(),
+    })
 }
 
 #[derive(Serialize)]
@@ -880,7 +965,12 @@ fn count_pdfs(folder: String) -> Result<CountResult, String> {
         .map(|e| e.path())
         .filter(|p| p.is_file())
         .filter(|p| p.extension().map(|x| x == "pdf").unwrap_or(false))
-        .filter(|p| !p.file_stem().unwrap_or_default().to_string_lossy().ends_with("_signed"))
+        .filter(|p| {
+            !p.file_stem()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .ends_with("_signed")
+        })
         .count();
     Ok(CountResult { count })
 }
@@ -917,7 +1007,9 @@ fn valid_profile_name(name: &str) -> Result<String, String> {
     if n.chars().count() > 64 {
         return Err("имя профиля — не длиннее 64 символов".into());
     }
-    if n.chars().any(|c| matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|')) {
+    if n.chars()
+        .any(|c| matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|'))
+    {
         return Err("в имени профиля недопустимые символы (/ \\ : * ? \" < > |)".into());
     }
     Ok(n.to_string())
@@ -1053,12 +1145,15 @@ fn open_url(url: String) -> Result<(), String> {
         return Err("разрешено открывать только страницы релизов EZP".into());
     }
     #[cfg(target_os = "windows")]
-    let cmd = std::process::Command::new("cmd").args(["/c", "start", "", &url]).spawn();
+    let cmd = std::process::Command::new("cmd")
+        .args(["/c", "start", "", &url])
+        .spawn();
     #[cfg(target_os = "macos")]
     let cmd = std::process::Command::new("open").arg(&url).spawn();
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     let cmd = std::process::Command::new("xdg-open").arg(&url).spawn();
-    cmd.map(|_| ()).map_err(|e| format!("не удалось открыть ссылку: {e}"))
+    cmd.map(|_| ())
+        .map_err(|e| format!("не удалось открыть ссылку: {e}"))
 }
 
 /// Запустить внешнюю команду не нужно: всё внутри. Точка входа — `run()`.

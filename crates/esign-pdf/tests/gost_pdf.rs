@@ -13,18 +13,23 @@
 
 use std::path::Path;
 
-/// Изолированный каталог данных: каждый тест — свой процесс, но имя всё равно
-/// уникализируем, чтобы прогоны не сталкивались.
-fn data_dir() -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("ezp-gost-pdf-{}", std::process::id()));
+/// Оба теста пишут в `ESIGN_DATA_DIR` — переменная окружения процесса, а libtest
+/// по умолчанию запускает тесты в потоках. Поэтому тесты идут строго по очереди:
+/// иначе один перезапишет `cert/cert.pem` другого, и «доверие» станет плавающим.
+static DATA_DIR_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Изолированный каталог данных; блокировка живёт, пока живёт guard.
+fn data_dir(name: &str) -> (std::sync::MutexGuard<'static, ()>, std::path::PathBuf) {
+    let guard = DATA_DIR_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = std::env::temp_dir().join(format!("ezp-gost-pdf-{}-{name}", std::process::id()));
     std::env::set_var("ESIGN_DATA_DIR", &dir);
     std::fs::create_dir_all(dir.join("cert")).expect("каталог данных");
-    dir
+    (guard, dir)
 }
 
 #[test]
 fn sign_and_verify_pdf_with_gost_key() {
-    let dir = data_dir();
+    let (_lock, dir) = data_dir("sign");
 
     // 1. Ключ и самоподписанный сертификат — ровно как их пишет CLI.
     let identity = esign_core::gost::generate_identity(&esign_core::gost::SelfSignedParams {
@@ -81,7 +86,7 @@ fn sign_and_verify_pdf_with_gost_key() {
 
 #[test]
 fn tampered_gost_pdf_is_reported_broken() {
-    let dir = data_dir();
+    let (_lock, dir) = data_dir("tamper");
 
     let identity = esign_core::gost::generate_identity(&esign_core::gost::SelfSignedParams {
         common_name: "Тест порчи".to_string(),

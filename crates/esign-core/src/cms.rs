@@ -129,6 +129,20 @@ pub fn sign_detached_external(
     write_sig_and_audit(cfg, target, &sig_der, &detail)
 }
 
+/// Подписать файл отсоединённой подписью ГОСТ-ключом (ГОСТ Р 34.10-2012-256 +
+/// Стрибог-256) → `<файл>.sig` (DER). Возвращает SHA-256 подписи (верхний регистр).
+///
+/// Ключ берётся из `cert_dir()` — ровно то, что пишет
+/// `esign generate --algo gost2012-256` (`gost_key.der` + `gost_cert.der`).
+/// В отличие от RSA-пути здесь CMS со signed-атрибутами: так подпись совпадает
+/// с PDF-путём и проверяется теми же ОИДами (RFC 9215).
+pub fn sign_detached_gost(cfg: &Config, target: &Path) -> Result<String> {
+    let signer = crate::gost::GostSigner::from_cert_dir(&cfg.cert_dir())?;
+    let data = std::fs::read(target)?;
+    let sig_der = signer.detached_cms(&data)?;
+    write_sig_and_audit(cfg, target, &sig_der, "algo=gost2012-256")
+}
+
 /// Записать `<файл>.sig` и внести запись в журнал; возвращает SHA-256 подписи.
 fn write_sig_and_audit(cfg: &Config, target: &Path, sig_der: &[u8], detail: &str) -> Result<String> {
     let sig_path = target.with_file_name(format!(
@@ -324,6 +338,7 @@ fn verify_cms_detached(data: &[u8], sig_der: &[u8], cfg: &Config) -> Result<Deta
     let digest_oid = first.digest_alg.oid;
     let data_digest: Vec<u8> = match digest_oid {
         ID_SHA_384 => Sha384::digest(data).to_vec(),
+        crate::gost::OID_STREEBOG_256 => gost2012::streebog256(data).to_vec(),
         _ => Sha256::digest(data).to_vec(),
     };
 
@@ -407,6 +422,12 @@ fn verify_with_spki(
                     "неподдерживаемая кривая {other} (поддерживаются P-256 и P-384)"
                 ))),
             }
+        }
+        o if o == crate::gost::OID_GOST_PUBKEY_256 => {
+            // ГОСТ Р 34.10-2012-256: подпись 64 байта `BE(s)‖BE(r)`, дайджест —
+            // Стрибог-256 (RFC 9215 §2). digest_oid здесь не нужен: для ГОСТ он
+            // всегда один, и его уже проверил `verify_detached_cms`-уровень.
+            crate::gost::verify_spki_signature(spki_der, msg, signature)
         }
         other => Err(CoreError::Sign(format!(
             "неподдерживаемый публичный ключ в сертификате: {other}"

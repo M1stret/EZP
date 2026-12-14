@@ -8,6 +8,7 @@
     python3 interop.py sign-file   <file> <data_dir> <password>
     python3 interop.py gen-ec      <data_dir> <password>   # EC P-256 приложение: cert/cert.pem + cert.pfx
     python3 interop.py verify-gost-pdf <pdf> <data_dir>    # ГОСТ-подпись PDF (gostcrypto, независимо)
+    python3 interop.py verify-gost-sig <file> <sig> <data_dir>  # ГОСТ .sig (gostcrypto)
 
 `data_dir` — каталог с cert/cert.pem, cert/cert.pfx и trust/*.pem
 (тот же формат, что у Python-версии и у Rust-версии).
@@ -192,11 +193,6 @@ def _pdf_signature_blob(pdf_bytes: bytes):
     return der, pdf_bytes[a:a + b] + pdf_bytes[c:c + d]
 
 
-def _gost_marker():
-    # BIT STRING(0x43) из 0 неиспользуемых бит + OCTET STRING(0x40) = ключ 64 байта
-    return b"\x03\x43\x00\x04\x40"
-
-
 def _gost_public_key(cert_der: bytes) -> bytes:
     """Открытый ключ из сертификата в порядке, который ждёт gostcrypto.
 
@@ -205,7 +201,8 @@ def _gost_public_key(cert_der: bytes) -> bytes:
     разворачиваем отдельно (не «весь буфер целиком»: иначе x и y поменяются
     местами).
     """
-    i = cert_der.find(_gost_marker())
+    # BIT STRING(0x43): 0 неиспользуемых бит + OCTET STRING(0x40) = 64 байта
+    i = cert_der.find(b"\x03\x43\x00\x04\x40")
     if i < 0:
         raise ValueError("в сертификате нет ГОСТ-ключа (OCTET STRING(64))")
     le = cert_der[i + 5:i + 5 + 64]
@@ -231,14 +228,10 @@ def _trust_fingerprints(data_dir: Path):
     return out
 
 
-def cmd_verify_gost_pdf(pdf: Path, data_dir: Path) -> int:
-    """Проверить ГОСТ-подпись PDF независимой реализацией (gostcrypto)."""
-    try:
-        from gostcrypto import gosthash
-        from gostcrypto.gostsignature import CURVES_R_1323565_1_024_2019, MODE_256, new
-    except ImportError:
-        print("GOST_SKIP: gostcrypto не установлен (pip install gostcrypto)")
-        return 3
+def _gost_cms_checks(cms_der: bytes, content: bytes, data_dir: Path) -> bool:
+    """Проверить ГОСТ-CMS (PDF или .sig) независимой реализацией."""
+    from gostcrypto import gosthash
+    from gostcrypto.gostsignature import CURVES_R_1323565_1_024_2019, MODE_256, new
     from asn1crypto import cms as acms
 
     curve = CURVES_R_1323565_1_024_2019["id-tc26-gost-3410-2012-256-paramSetA"]
@@ -249,14 +242,8 @@ def cmd_verify_gost_pdf(pdf: Path, data_dir: Path) -> int:
         ok = ok and bool(cond)
         print(f"  [{'ok' if cond else 'ПЛОХО'}] {name}{(': ' + extra) if extra else ''}")
 
-    try:
-        cms_der, signed = _pdf_signature_blob(pdf.read_bytes())
-        sd = acms.ContentInfo.load(cms_der)["content"]
-        si = sd["signer_infos"][0]
-    except Exception as e:  # noqa: BLE001
-        print(f"  ПЛОХО: CMS не разбирается: {e}")
-        print("GOST_PDF_FAIL")
-        return 2
+    sd = acms.ContentInfo.load(cms_der)["content"]
+    si = sd["signer_infos"][0]
 
     digest_alg = si["digest_algorithm"]
     sig_alg = si["signature_algorithm"]
@@ -274,8 +261,8 @@ def cmd_verify_gost_pdf(pdf: Path, data_dir: Path) -> int:
         attrs_der = b"\x31" + attrs_der[1:]
 
     message_digest = [a for a in attrs if a["type"].native == "message_digest"][0]["values"][0].native
-    real_digest = bytes(gosthash.new("streebog256", data=signed).digest())
-    check("Стрибог-256 подписанных байтов PDF = messageDigest", real_digest == message_digest,
+    real_digest = bytes(gosthash.new("streebog256", data=content).digest())
+    check("Стрибог-256 подписанных байтов = messageDigest", real_digest == message_digest,
           binascii.hexlify(real_digest).decode())
 
     cert_der = sd["certificates"][0].chosen.dump()
@@ -296,10 +283,42 @@ def cmd_verify_gost_pdf(pdf: Path, data_dir: Path) -> int:
     trusted = fp in _trust_fingerprints(data_dir)
     print(f"  подписант (SHA-256 сертификата): {fp[:32]}…")
     print(f"  доверие: {'да' if trusted else 'НЕТ'} (cert.pem + trust/*.pem)")
-    ok = ok and trusted
+    return ok and trusted
 
-    print("GOST_PDF_OK" if ok else "GOST_PDF_FAIL")
+
+def _with_gostcrypto(fn):
+    """Общий каркас: нет gostcrypto — код 3 («пропущено»), иначе 0/2."""
+    try:
+        import gostcrypto  # noqa: F401
+    except ImportError:
+        print("GOST_SKIP: gostcrypto не установлен (pip install gostcrypto)")
+        return 3
+    try:
+        ok = fn()
+    except Exception as e:  # noqa: BLE001
+        print(f"  ПЛОХО: {e}")
+        ok = False
+    print("✓ проверка пройдена" if ok else "✗ проверка не пройдена")
     return 0 if ok else 2
+
+
+def cmd_verify_gost_pdf(pdf: Path, data_dir: Path) -> int:
+    """Проверить ГОСТ-подпись PDF независимой реализацией (gostcrypto)."""
+
+    def run():
+        cms_der, signed = _pdf_signature_blob(pdf.read_bytes())
+        return _gost_cms_checks(cms_der, signed, data_dir)
+
+    return _with_gostcrypto(run)
+
+
+def cmd_verify_gost_sig(target: Path, sig_path: Path, data_dir: Path) -> int:
+    """Проверить отсоединённую ГОСТ-подпись (`.sig`) независимой реализацией."""
+
+    def run():
+        return _gost_cms_checks(sig_path.read_bytes(), target.read_bytes(), data_dir)
+
+    return _with_gostcrypto(run)
 
 
 def cmd_sign_pdf(src: Path, dst: Path, data_dir: Path, password: str) -> int:
@@ -383,6 +402,8 @@ def main(argv):
         return cmd_gen_ec(Path(args[0]), args[1])
     if cmd == "verify-gost-pdf" and len(args) == 2:
         return cmd_verify_gost_pdf(Path(args[0]), Path(args[1]))
+    if cmd == "verify-gost-sig" and len(args) == 3:
+        return cmd_verify_gost_sig(Path(args[0]), Path(args[1]), Path(args[2]))
     print("неверные аргументы\n" + __doc__)
     return 1
 

@@ -102,6 +102,36 @@ PYEOF
   [ "$PY_RC" -eq 2 ] || fail "G4 Python не выдал GOST_PDF_FAIL (код $PY_RC): $PYOUT"
   printf '%s\n' "$PYOUT" | grep -E 'ПЛОХО' | sed 's/^/    /' || true
   echo "  Rust: отказ (код $RUST_RC), Python: GOST_PDF_FAIL — обе стороны видят порчу"
+
+  step "G5. Отсоединённая подпись: Rust sign-file --algo gost2012-256 → Python"
+  printf 'interop: ГОСТ-подпись файла\n' > "$WORK/gost_doc.txt"
+  ESIGN_DATA_DIR="$GDATA" "$SIGN" sign-file "$WORK/gost_doc.txt" --algo gost2012-256 \
+    || fail "G5 rust sign-file gost"
+  [ -s "$WORK/gost_doc.txt.sig" ] || fail "G5 не создан .sig"
+  ESIGN_DATA_DIR="$GDATA" "$SIGN" verify-file "$WORK/gost_doc.txt" "$WORK/gost_doc.txt.sig" \
+    || fail "G5 rust verify-file gost"
+  set +e
+  $PY verify-gost-sig "$WORK/gost_doc.txt" "$WORK/gost_doc.txt.sig" "$GDATA"
+  RC=$?
+  set -e
+  if [ "$RC" -eq 3 ]; then
+    echo "  (G5: проверка Python пропущена — gostcrypto не установлен)"
+  elif [ "$RC" -ne 0 ]; then
+    fail "G5 python verify-gost-sig"
+  fi
+
+  step "G6. Порча файла: .sig перестаёт сходиться у обеих сторон"
+  printf 'interop: ГОСТ-подпись файла (изменено)\n' > "$WORK/gost_doc.txt"
+  set +e
+  ESIGN_DATA_DIR="$GDATA" "$SIGN" verify-file "$WORK/gost_doc.txt" "$WORK/gost_doc.txt.sig" \
+    >/dev/null 2>&1
+  RUST_RC=$?
+  $PY verify-gost-sig "$WORK/gost_doc.txt" "$WORK/gost_doc.txt.sig" "$GDATA" >/dev/null 2>&1
+  PY_RC=$?
+  set -e
+  [ "$RUST_RC" -ne 0 ] || fail "G6 Rust признал испорченный файл корректным"
+  [ "$PY_RC" -eq 2 ] || fail "G6 Python не выдал отказ (код $PY_RC)"
+  echo "  Rust: отказ (код $RUST_RC), Python: отказ (код $PY_RC)"
 }
 
 # Только ГОСТ-раздел — локальная проверка, когда нет pyHanko/Python-версии.

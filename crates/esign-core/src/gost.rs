@@ -493,8 +493,23 @@ impl GostSigner {
 
     /// Подпись по DER signed-атрибутов: `BE(s)‖BE(r)`, 64 байта.
     pub fn sign_attrs(&self, attrs_der: &[u8]) -> [u8; SIGNATURE_LEN] {
-        let digest = streebog256(attrs_der);
+        self.sign_data(attrs_der)
+    }
+
+    /// Подпись по данным: Стрибог-256 + ГОСТ Р 34.10-2012, `BE(s)‖BE(r)`.
+    /// Для отсоединённой подписи (`.sig`) — «сырые» данные файла.
+    pub fn sign_data(&self, data: &[u8]) -> [u8; SIGNATURE_LEN] {
+        let digest = streebog256(data);
         gost2012::sign(&digest, &self.secret, curve(), &mut rand::thread_rng())
+    }
+
+    /// Отсоединённый CMS (`.sig`, DER) этим ключом — со signed-атрибутами.
+    pub fn detached_cms(&self, data: &[u8]) -> Result<Vec<u8>> {
+        let cert = self
+            .cert_ders
+            .first()
+            .ok_or_else(|| sign_err("подпись", "нет сертификата"))?;
+        sign_detached_cms(data, &self.secret, cert)
     }
 
     /// Открытый ключ.
@@ -504,6 +519,24 @@ impl GostSigner {
 }
 
 /// Открытый ключ из X.509-сертификата (SPKI по RFC 9215).
+/// Проверить ГОСТ-подпись (64 байта, `BE(s)‖BE(r)`) по DER сообщения и SPKI.
+///
+/// Нужна там, где сертификат уже разобран снаружи (`esign-core::cms`): дайджест
+/// считается Стрибогом-256 по переданному DER, ключ берётся из SPKI.
+pub fn verify_spki_signature(spki_der: &[u8], msg: &[u8], signature: &[u8]) -> Result<bool> {
+    let pk = parse_spki(spki_der)?;
+    if signature.len() != SIGNATURE_LEN {
+        return Err(sign_err(
+            "подпись",
+            format!("ГОСТ-подпись должна быть 64 байта, получено {}", signature.len()),
+        ));
+    }
+    let mut sig = [0u8; SIGNATURE_LEN];
+    sig.copy_from_slice(signature);
+    let digest = streebog256(msg);
+    Ok(gost2012::verify(&digest, &pk, &sig, curve()))
+}
+
 pub fn cert_public_key(cert_der: &[u8]) -> Result<PublicKey> {
     let cert = Certificate::from_der(cert_der).map_err(|e| cert_err("сертификат", e))?;
     parse_spki(

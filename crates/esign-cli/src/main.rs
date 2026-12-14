@@ -81,6 +81,9 @@ enum Commands {
     /// Отсоединённая подпись любого файла → <файл>.sig
     SignFile {
         input: PathBuf,
+        /// Алгоритм ключа: auto (как раньше: PKCS#12/токен) или gost2012-256
+        #[arg(long, default_value = "auto")]
+        algo: String,
         #[command(flatten)]
         token: TokenArgs,
     },
@@ -148,6 +151,15 @@ struct TokenArgs {
 }
 
 impl TokenArgs {
+    /// Задан ли токен вообще (даже если путь/метка ошибочны).
+    ///
+    /// Нужно для команд, где токен не поддерживается: ошибочный `--token` не
+    /// должен молча подменяться программным ключом — это выглядело бы как
+    /// «подписал аппаратным ключом», хотя подпись сделана файловым.
+    fn is_requested(&self) -> bool {
+        self.token.is_some()
+    }
+
     fn spec(&self) -> Result<Option<esign_core::pkcs11::TokenSpec>, String> {
         match &self.token {
             None => Ok(None),
@@ -192,7 +204,7 @@ fn run(cmd: Commands) -> Result<u8, u8> {
         Commands::Batch { folder, invisible, allow_active, token } => {
             cmd_batch(&cfg, &folder, invisible, allow_active, &token)
         }
-        Commands::SignFile { input, token } => cmd_sign_file(&cfg, &input, &token),
+        Commands::SignFile { input, algo, token } => cmd_sign_file(&cfg, &input, &algo, &token),
         Commands::TokenInfo { token, slot, login, json } => cmd_token_info(&token, slot, login, json),
         Commands::Verify { input, report } => cmd_verify(&cfg, &input, report.as_deref()),
         Commands::VerifyFile { input, sig } => cmd_verify_file(&cfg, &input, &sig),
@@ -723,7 +735,7 @@ fn cmd_sign(
     let result = if algo.eq_ignore_ascii_case("gost2012-256") {
         // ГОСТ-ключ лежит в cert_dir (gost_key.der/gost_cert.der), пароль не нужен.
         // С токеном ГОСТ пока не поддерживается: УНЭП-класс подписывает программно.
-        if token.spec().ok().flatten().is_some() {
+        if token.is_requested() {
             eprintln!("ОШИБКА: --algo gost2012-256 с токеном (--token) пока не поддерживается");
             return Err(2);
         }
@@ -912,13 +924,27 @@ fn cmd_batch_files(cfg: &Config, folder: &Path, token: &TokenArgs) -> Result<u8,
     if failed == 0 { Ok(0) } else { Err(2) }
 }
 
-fn cmd_sign_file(cfg: &Config, input: &Path, token: &TokenArgs) -> Result<u8, u8> {
-    let token_session = token_session(token, "подписание")?;
-    let result = match &token_session {
-        Some(session) => esign_core::cms::sign_detached_external(cfg, input, session),
-        None => {
-            let pw = key_password("подписание")?;
-            esign_core::cms::sign_detached(cfg, input, pw.as_deref())
+fn cmd_sign_file(cfg: &Config, input: &Path, algo: &str, token: &TokenArgs) -> Result<u8, u8> {
+    let result = if algo.eq_ignore_ascii_case("gost2012-256") {
+        // ГОСТ-ключ лежит в cert_dir (gost_key.der/gost_cert.der), пароль не нужен.
+        // С токеном ГОСТ пока не поддерживается: УНЭП-класс подписывает программно.
+        if token.is_requested() {
+            eprintln!("ОШИБКА: --algo gost2012-256 с токеном (--token) пока не поддерживается");
+            return Err(2);
+        }
+        esign_core::cms::sign_detached_gost(cfg, input)
+    } else {
+        if !algo.eq_ignore_ascii_case("auto") {
+            eprintln!("ОШИБКА: неизвестный алгоритм «{algo}». Доступно: auto, gost2012-256");
+            return Err(2);
+        }
+        let token_session = token_session(token, "подписание")?;
+        match &token_session {
+            Some(session) => esign_core::cms::sign_detached_external(cfg, input, session),
+            None => {
+                let pw = key_password("подписание")?;
+                esign_core::cms::sign_detached(cfg, input, pw.as_deref())
+            }
         }
     };
     match result {

@@ -1,0 +1,894 @@
+//! ГОСТ-профиль PKIX и CMS для EZP: ГОСТ Р 34.10-2012-256 + Стрибог-256 (УНЭП).
+//!
+//! Модуль — «клей» между крейтом [`gost2012`] (сами примитивы) и структурами
+//! `x509-cert` / `spki` / `cms`. Всё, что здесь кодируется, следует **RFC 9215**
+//! (профиль PKIX для ГОСТ 2012) и **RFC 9548** (PKCS#8), а не свободному тексту
+//! исходного задания:
+//!
+//! | Объект | Кодировка | Источник |
+//! |---|---|---|
+//! | SPKI, algorithm | `1.2.643.7.1.1.1.1`, params опущены | RFC 9215 §4.1 |
+//! | SPKI, params | `SEQUENCE{ OID 1.2.643.7.1.2.1.1.1 }` (digestParamSet опущен) | RFC 9215 §4.2 |
+//! | SPKI, subjectPublicKey | BIT STRING → DER OCTET STRING(64) = `LE(x)‖LE(y)` | RFC 9215 §4.3 |
+//! | PKCS#8, version | `v1(0)` на проводе — `publicKey` не пишем | RFC 9548 §5.3 / RFC 5958 |
+//! | PKCS#8, privateKey | OCTET STRING, 32 байта `LE(скаляр)`, без внутренней обёртки | RFC 9548 §5.3 |
+//! | подпись | OCTET STRING(64) = `BE(s)‖BE(r)` | RFC 9215 §2 |
+//! | CMS digest | Стрибог-256 `1.2.643.7.1.1.2.2`, params опущены | RFC 9215 §3 |
+//! | CMS signature | `1.2.643.7.1.1.3.2`, params опущены | RFC 9215 §2 |
+//!
+//! Что **не** делается и почему:
+//! * `digestParamSet` в SPKI опущен — для `paramSetA` RFC 9215 §4.2 говорит
+//!   SHOULD omit;
+//! * расширения SKI/AKI в самоподписанный сертификат не добавляются: по
+//!   RFC 5280 они необязательны, а корректный SKI требует SHA-1, которого в
+//!   зависимостях `esign-core` нет (осознанно не тянем лишний хэш ради поля,
+//!   которое никем не проверяется в УНЭП-сценарии);
+//! * ключ — программный (УНЭП), не УКЭП: см. док [`gost2012`].
+
+use std::path::Path;
+use std::time::Duration;
+
+use cms::cert::{CertificateChoices, IssuerAndSerialNumber};
+use cms::content_info::{CmsVersion, ContentInfo};
+use cms::signed_data::{
+    CertificateSet, DigestAlgorithmIdentifiers, EncapsulatedContentInfo, SignedAttributes,
+    SignedData, SignatureValue, SignerIdentifier, SignerInfo, SignerInfos,
+};
+use const_oid::db::rfc5280::{ID_CE_BASIC_CONSTRAINTS, ID_CE_KEY_USAGE};
+use const_oid::db::rfc5911::{ID_DATA, ID_SIGNED_DATA};
+use const_oid::ObjectIdentifier;
+use der::asn1::{Any, BitString, OctetString, SetOfVec, Utf8StringRef};
+use der::flagset::FlagSet;
+use der::{Decode, Encode};
+use gost2012::{streebog256, CurveParams, PublicKey, SecretKey, GOST_256_PARAM_SET_A, SIGNATURE_LEN};
+use spki::{AlgorithmIdentifierOwned, SubjectPublicKeyInfoOwned};
+use x509_cert::attr::Attribute;
+use x509_cert::ext::pkix::{BasicConstraints, KeyUsage, KeyUsages};
+use x509_cert::ext::{Extension, Extensions};
+use x509_cert::attr::AttributeTypeAndValue;
+use x509_cert::name::{RdnSequence, RelativeDistinguishedName};
+use x509_cert::serial_number::SerialNumber;
+use x509_cert::time::Validity;
+use x509_cert::{Certificate, TbsCertificate, Version};
+
+use crate::{CoreError, Result};
+
+/// `id-tc26-gost3410-12-256` — OID открытого/закрытого ключа (RFC 9215 §4.1).
+pub const OID_GOST_PUBKEY_256: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.643.7.1.1.1.1");
+/// `id-tc26-signwithdigest-gost3410-12-256` — OID подписи (RFC 9215 §2).
+pub const OID_GOST_SIGN_256: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.643.7.1.1.3.2");
+/// `id-tc26-gost3411-12-256` — Стрибог-256 (RFC 9215 §3).
+pub const OID_STREEBOG_256: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.643.7.1.1.2.2");
+/// `id-tc26-gost-3410-2012-256-paramSetA` (RFC 9215 §4.2).
+pub const OID_PARAM_SET_A: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.643.7.1.2.1.1.1");
+
+/// id-at-commonName (2.5.4.3).
+const OID_COMMON_NAME: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.5.4.3");
+
+/// id-contentType (1.2.840.113549.1.9.3).
+const OID_CONTENT_TYPE: ObjectIdentifier =
+    ObjectIdentifier::new_unwrap("1.2.840.113549.1.9.3");
+/// id-messageDigest (1.2.840.113549.1.9.4).
+const OID_MESSAGE_DIGEST: ObjectIdentifier =
+    ObjectIdentifier::new_unwrap("1.2.840.113549.1.9.4");
+
+/// Кривая для всех операций модуля (пока поддерживается только `paramSetA`-256).
+fn curve() -> &'static CurveParams {
+    &GOST_256_PARAM_SET_A
+}
+
+fn cert_err<E: std::fmt::Display>(what: &str, e: E) -> CoreError {
+    CoreError::Cert(format!("{what}: {e}"))
+}
+
+fn sign_err<E: std::fmt::Display>(what: &str, e: E) -> CoreError {
+    CoreError::Sign(format!("{what}: {e}"))
+}
+
+/// `AlgorithmIdentifier` подписи: параметры **опущены** (RFC 9215 §2).
+pub fn alg_gost_sign() -> AlgorithmIdentifierOwned {
+    AlgorithmIdentifierOwned {
+        oid: OID_GOST_SIGN_256,
+        parameters: None,
+    }
+}
+
+/// `AlgorithmIdentifier` Стрибог-256: параметры **опущены** (RFC 9215 §3).
+pub fn alg_streebog256() -> AlgorithmIdentifierOwned {
+    AlgorithmIdentifierOwned {
+        oid: OID_STREEBOG_256,
+        parameters: None,
+    }
+}
+
+/// `AlgorithmIdentifier` открытого ключа с параметрами
+/// `SEQUENCE{ paramSetA }` (RFC 9215 §4.2).
+pub fn alg_gost_pubkey() -> AlgorithmIdentifierOwned {
+    let params = AlgorithmIdentifierOwned {
+        oid: OID_PARAM_SET_A,
+        parameters: None,
+    };
+    AlgorithmIdentifierOwned {
+        oid: OID_GOST_PUBKEY_256,
+        parameters: Some(
+            Any::encode_from(&params).expect("DER параметров SPKI всегда кодируется"),
+        ),
+    }
+}
+
+/// Проверка, что `AlgorithmIdentifier` — наш профиль ключа (OID + `paramSetA`).
+fn check_pubkey_alg(alg: &AlgorithmIdentifierOwned) -> Result<()> {
+    if alg.oid != OID_GOST_PUBKEY_256 {
+        return Err(cert_err("SPKI", format!("ожидался OID ГОСТ 2012-256, получен {}", alg.oid)));
+    }
+    let params = alg
+        .parameters
+        .as_ref()
+        .ok_or_else(|| cert_err("SPKI", "параметры ключа обязательны (RFC 9215 §4.2)"))?;
+    let set = params
+        .decode_as::<AlgorithmIdentifierOwned>()
+        .map_err(|e| cert_err("SPKI, параметры", e))?;
+    if set.oid != OID_PARAM_SET_A {
+        return Err(cert_err(
+            "SPKI",
+            format!("поддерживается только paramSetA, получен {}", set.oid),
+        ));
+    }
+    Ok(())
+}
+
+/// SPKI (DER) по профилю RFC 9215 §4.3.
+///
+/// `subjectPublicKey` = BIT STRING, содержимое которого — DER OCTET STRING(64)
+/// из `LE(x)‖LE(y)`.
+pub fn spki_der(pk: &PublicKey) -> Result<Vec<u8>> {
+    let octets = pk.to_octets_le();
+    let inner = OctetString::new(octets.as_slice())
+        .map_err(|e| cert_err("SPKI, OCTET STRING", e))?
+        .to_der()
+        .map_err(|e| cert_err("SPKI, OCTET STRING", e))?;
+
+    let spki = SubjectPublicKeyInfoOwned {
+        algorithm: alg_gost_pubkey(),
+        subject_public_key: BitString::from_bytes(&inner)
+            .map_err(|e| cert_err("SPKI, BIT STRING", e))?,
+    };
+    spki.to_der().map_err(|e| cert_err("SPKI", e))
+}
+
+/// Разбор SPKI (DER) с полной проверкой ключа (на кривой + `q·Q == ∞`).
+pub fn parse_spki(der_bytes: &[u8]) -> Result<PublicKey> {
+    let spki = SubjectPublicKeyInfoOwned::from_der(der_bytes)
+        .map_err(|e| cert_err("SPKI", e))?;
+    check_pubkey_alg(&spki.algorithm)?;
+
+    let bits = spki
+        .subject_public_key
+        .as_bytes()
+        .ok_or_else(|| cert_err("SPKI", "в BIT STRING ненулевые неиспользуемые биты"))?;
+    let inner = OctetString::from_der(bits)
+        .map_err(|e| cert_err("SPKI, OCTET STRING", e))?;
+    let raw = inner.as_bytes();
+    if raw.len() != 64 {
+        return Err(cert_err(
+            "SPKI",
+            format!("ожидалось 64 байта ключа (LE x‖y), получено {}", raw.len()),
+        ));
+    }
+    let mut octets = [0u8; 64];
+    octets.copy_from_slice(raw);
+    PublicKey::from_octets_le(&octets, curve()).map_err(|e| cert_err("SPKI, ключ", e))
+}
+
+/// PKCS#8 `OneAsymmetricKey` (DER): version `v1(0)`, `privateKey` = 32 байта
+/// `LE(скаляр)` без внутренней обёртки (RFC 9548 §5.3).
+pub fn pkcs8_der(sk: &SecretKey) -> Result<Vec<u8>> {
+    let alg = alg_gost_pubkey();
+    let alg_der = alg.to_der().map_err(|e| cert_err("PKCS#8, алгоритм", e))?;
+    let alg_ref = spki::AlgorithmIdentifierRef::from_der(&alg_der)
+        .map_err(|e| cert_err("PKCS#8, алгоритм", e))?;
+
+    let scalar = sk.to_le_bytes();
+    let pki = pkcs8::PrivateKeyInfo::new(alg_ref, &scalar);
+    // Проверка инварианта: version на проводе — 0 (это и есть v1 из RFC 5958).
+    debug_assert_eq!(pki.version(), pkcs8::Version::V1);
+    pki.to_der().map_err(|e| cert_err("PKCS#8", e))
+}
+
+/// Разбор PKCS#8 (DER) — 32-байтовый LE-скаляр.
+pub fn parse_pkcs8(der_bytes: &[u8]) -> Result<SecretKey> {
+    let pki = pkcs8::PrivateKeyInfo::from_der(der_bytes)
+        .map_err(|e| cert_err("PKCS#8", e))?;
+
+    if pki.algorithm.oid != OID_GOST_PUBKEY_256 {
+        return Err(cert_err(
+            "PKCS#8",
+            format!("ожидался OID ГОСТ 2012-256, получен {}", pki.algorithm.oid),
+        ));
+    }
+    // Параметры обязаны указывать на paramSetA; сравниваем DER-содержимое.
+    let want = Any::encode_from(&AlgorithmIdentifierOwned {
+        oid: OID_PARAM_SET_A,
+        parameters: None,
+    })
+    .map_err(|e| cert_err("PKCS#8, параметры", e))?;
+    match pki.algorithm.parameters {
+        Some(got) => {
+            let got_der = got
+                .to_der()
+                .map_err(|e| cert_err("PKCS#8, параметры", e))?;
+            let want_der = want.to_der().map_err(|e| cert_err("PKCS#8, параметры", e))?;
+            if got_der != want_der {
+                return Err(cert_err("PKCS#8", "параметры ключа не paramSetA"));
+            }
+        }
+        None => return Err(cert_err("PKCS#8", "параметры ключа отсутствуют")),
+    }
+
+    if pki.private_key.len() != 32 {
+        return Err(cert_err(
+            "PKCS#8",
+            format!(
+                "ожидалось 32 байта LE-скаляра, получено {}",
+                pki.private_key.len()
+            ),
+        ));
+    }
+    let mut le = [0u8; 32];
+    le.copy_from_slice(pki.private_key);
+    SecretKey::from_le_bytes(&le, curve()).map_err(|e| cert_err("PKCS#8, ключ", e))
+}
+
+/// Параметры самоподписанного сертификата.
+pub struct SelfSignedParams {
+    /// Common Name (латиницей или по-русски — в UTF8String).
+    pub common_name: String,
+    /// Срок действия, дней.
+    pub days: i64,
+    /// Серийный номер (big-endian, ≤20 байт). `None` — случайный.
+    pub serial: Option<Vec<u8>>,
+}
+
+impl SelfSignedParams {
+    pub fn new(common_name: impl Into<String>, days: i64) -> Self {
+        Self {
+            common_name: common_name.into(),
+            days,
+            serial: None,
+        }
+    }
+}
+
+/// Самоподписанный сертификат по ГОСТ-профилю (DER).
+///
+/// Подпись: `BE(s)‖BE(r)` в BIT STRING (RFC 9215 §2), `signatureAlgorithm`
+/// без параметров.
+pub fn self_signed_cert(
+    sk: &SecretKey,
+    pk: &PublicKey,
+    params: &SelfSignedParams,
+) -> Result<Vec<u8>> {
+    // DN собираем структурно, а не разбором RFC 4514-строки: так CN с запятыми,
+    // пробелами и кириллицей кодируется корректно (UTF8String), без разыменования
+    // правил экранирования.
+    let cn_value = Utf8StringRef::new(&params.common_name)
+        .map_err(|e| cert_err("CN", e))?;
+    let cn = AttributeTypeAndValue {
+        oid: OID_COMMON_NAME,
+        value: Any::encode_from(&cn_value).map_err(|e| cert_err("CN", e))?,
+    };
+    let rdn = RelativeDistinguishedName(
+        SetOfVec::try_from(vec![cn]).map_err(|e| cert_err("RDN", e))?,
+    );
+    let subject = RdnSequence(vec![rdn]);
+
+    let serial = match &params.serial {
+        Some(bytes) => SerialNumber::new(bytes).map_err(|e| cert_err("серийный номер", e))?,
+        None => {
+            let mut rng_bytes = [0u8; 8];
+            rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut rng_bytes);
+            // Положительное число: сбрасываем старший бит.
+            rng_bytes[0] &= 0x7f;
+            SerialNumber::new(&rng_bytes).map_err(|e| cert_err("серийный номер", e))?
+        }
+    };
+
+    let validity = Validity::from_now(Duration::from_secs(
+        (params.days.max(1) as u64) * 86_400,
+    ))
+    .map_err(|e| cert_err("срок действия", e))?;
+
+    let spki = SubjectPublicKeyInfoOwned::from_der(&spki_der(pk)?)
+        .map_err(|e| cert_err("SPKI", e))?;
+
+    // BasicConstraints: CA:FALSE (не УЦ), KeyUsage: digitalSignature+contentCommitment.
+    let bc = BasicConstraints {
+        ca: false,
+        path_len_constraint: None,
+    };
+    let ku = KeyUsage(
+        FlagSet::<KeyUsages>::default()
+            | KeyUsages::DigitalSignature
+            | KeyUsages::NonRepudiation,
+    );
+
+    // `Extensions` в x509-cert — это просто `Vec<Extension>`, поэтому конструируем
+    // напрямую (никакого Result здесь нет).
+    let exts: Extensions = vec![
+        Extension {
+            extn_id: ID_CE_BASIC_CONSTRAINTS,
+            critical: true,
+            extn_value: OctetString::new(
+                bc.to_der().map_err(|e| cert_err("BasicConstraints", e))?,
+            )
+            .map_err(|e| cert_err("BasicConstraints", e))?,
+        },
+        Extension {
+            extn_id: ID_CE_KEY_USAGE,
+            critical: true,
+            extn_value: OctetString::new(
+                ku.to_der().map_err(|e| cert_err("KeyUsage", e))?,
+            )
+            .map_err(|e| cert_err("KeyUsage", e))?,
+        },
+    ];
+
+    let tbs = TbsCertificate {
+        version: Version::V3,
+        serial_number: serial,
+        signature: alg_gost_sign(),
+        issuer: subject.clone(),
+        validity,
+        subject,
+        subject_public_key_info: spki,
+        issuer_unique_id: None,
+        subject_unique_id: None,
+        extensions: Some(exts),
+    };
+
+    let tbs_der = tbs.to_der().map_err(|e| cert_err("TBSCertificate", e))?;
+    let digest = streebog256(&tbs_der);
+    let signature = gost2012::sign(&digest, sk, curve(), &mut rand::thread_rng());
+
+    let cert = Certificate {
+        tbs_certificate: tbs,
+        signature_algorithm: alg_gost_sign(),
+        signature: BitString::from_bytes(&signature).map_err(|e| cert_err("подпись", e))?,
+    };
+    cert.to_der().map_err(|e| cert_err("сертификат", e))
+}
+
+/// Проверка самоподписанного сертификата: подпись сходится со своим же ключом.
+pub fn verify_self_signed(cert_der: &[u8]) -> Result<bool> {
+    let cert = Certificate::from_der(cert_der).map_err(|e| cert_err("сертификат", e))?;
+    let pk = parse_spki(
+        &cert
+            .tbs_certificate
+            .subject_public_key_info
+            .to_der()
+            .map_err(|e| cert_err("SPKI", e))?,
+    )?;
+
+    let sig_bytes = cert
+        .signature
+        .as_bytes()
+        .ok_or_else(|| cert_err("сертификат", "в подписи ненулевые неиспользуемые биты"))?;
+    if sig_bytes.len() != SIGNATURE_LEN {
+        return Err(cert_err("сертификат", "неверная длина подписи"));
+    }
+    let mut sig = [0u8; SIGNATURE_LEN];
+    sig.copy_from_slice(sig_bytes);
+
+    let tbs_der = cert
+        .tbs_certificate
+        .to_der()
+        .map_err(|e| cert_err("TBSCertificate", e))?;
+    let digest = streebog256(&tbs_der);
+    Ok(gost2012::verify(&digest, &pk, &sig, curve()))
+}
+
+/// Ключ-пары «сертификат + закрытый ключ» в памяти (для CLI/GUI).
+pub struct GostIdentity {
+    pub secret: SecretKey,
+    pub public: PublicKey,
+    pub cert_der: Vec<u8>,
+}
+
+/// Сгенерировать ключ и самоподписанный сертификат.
+pub fn generate_identity(params: &SelfSignedParams) -> Result<GostIdentity> {
+    let mut rng = rand::thread_rng();
+    let secret = SecretKey::generate(curve(), &mut rng);
+    let public = secret.public_key(curve());
+    let cert_der = self_signed_cert(&secret, &public, params)?;
+    Ok(GostIdentity {
+        secret,
+        public,
+        cert_der,
+    })
+}
+
+/// PEM-обёртка сертификата — то же, что RSA-путь кладёт в `cert/cert.pem`.
+///
+/// Проверка (`esign_pdf::check_pdf` → `trust::trusted_certificates`) считает
+/// `cert/cert.pem` корнем доверия для собственных подписей. Без неё ГОСТ-ключ
+/// выглядит «недоверенным» при проверке собственного же PDF, поэтому PEM
+/// пишется рядом с DER.
+pub fn cert_pem(cert_der: &[u8]) -> String {
+    pem::encode(&pem::Pem::new("CERTIFICATE", cert_der.to_vec()))
+}
+
+/// Записать ключ (PKCS#8 DER), сертификат (X.509 DER) и его PEM в каталог.
+///
+/// Имена фиксированы: `gost_key.der`, `gost_cert.der` и `cert.pem`. Ключ — только
+/// DER: PEM для закрытого ГОСТ-ключа в проекте не используется. PEM сертификата
+/// нужен, чтобы проверка видела свой сертификат корнем доверия — так же устроен
+/// путь RSA (`certgen::generate_certificate` → `cert.pem`).
+pub fn save_identity(
+    dir: &std::path::Path,
+    id: &GostIdentity,
+) -> Result<(std::path::PathBuf, std::path::PathBuf)> {
+    std::fs::create_dir_all(dir)?;
+    let key_path = dir.join("gost_key.der");
+    let cert_path = dir.join("gost_cert.der");
+    std::fs::write(&key_path, pkcs8_der(&id.secret)?)?;
+    std::fs::write(&cert_path, &id.cert_der)?;
+    std::fs::write(dir.join("cert.pem"), cert_pem(&id.cert_der))?;
+    Ok((key_path, cert_path))
+}
+
+/// ГОСТ-ключ, пригодный для «внешнего подписанта» PDF.
+///
+/// PDF-библиотека сама собирает CMS `SignedAttributes`; ей нужно только
+/// подписать их DER. Этот тип держит сертификат (для встраивания в CMS) и
+/// закрытый ключ в памяти и даёт ровно две вещи: DER сертификатов и подпись
+/// по DER атрибутов — формат `BE(s)‖BE(r)` (RFC 9215 §2).
+pub struct GostSigner {
+    cert_ders: Vec<Vec<u8>>,
+    secret: SecretKey,
+}
+
+impl core::fmt::Debug for GostSigner {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("GostSigner(<ключ скрыт>)")
+    }
+}
+
+impl GostSigner {
+    /// Из уже разобранного ключа и DER сертификата.
+    pub fn new(secret: SecretKey, cert_der: Vec<u8>) -> Self {
+        Self {
+            cert_ders: vec![cert_der],
+            secret,
+        }
+    }
+
+    /// Из файлов: ключ — PKCS#8 DER, сертификат — X.509 DER.
+    pub fn from_files(key_path: &Path, cert_path: &Path) -> Result<Self> {
+        let key_der = std::fs::read(key_path)?;
+        let cert_der = std::fs::read(cert_path)?;
+        let secret = parse_pkcs8(&key_der)?;
+        // Сертификат обязан разбираться и содержать наш профиль ключа.
+        let pk = cert_public_key(&cert_der)?;
+        if pk.to_octets_le() != secret.public_key(curve()).to_octets_le() {
+            return Err(CoreError::Sign(
+                "сертификат не соответствует закрытому ключу".to_string(),
+            ));
+        }
+        Ok(Self {
+            cert_ders: vec![cert_der],
+            secret,
+        })
+    }
+
+    /// Из каталога, куда пишет `esign generate --algo gost2012-256`
+    /// (`gost_key.der` + `gost_cert.der`).
+    pub fn from_cert_dir(dir: &Path) -> Result<Self> {
+        Self::from_files(&dir.join("gost_key.der"), &dir.join("gost_cert.der"))
+    }
+
+    /// DER-цепочка: лист первым.
+    pub fn certificate_ders(&self) -> &[Vec<u8>] {
+        &self.cert_ders
+    }
+
+    /// Подпись по DER signed-атрибутов: `BE(s)‖BE(r)`, 64 байта.
+    pub fn sign_attrs(&self, attrs_der: &[u8]) -> [u8; SIGNATURE_LEN] {
+        let digest = streebog256(attrs_der);
+        gost2012::sign(&digest, &self.secret, curve(), &mut rand::thread_rng())
+    }
+
+    /// Открытый ключ.
+    pub fn public_key(&self) -> PublicKey {
+        self.secret.public_key(curve())
+    }
+}
+
+/// Открытый ключ из X.509-сертификата (SPKI по RFC 9215).
+pub fn cert_public_key(cert_der: &[u8]) -> Result<PublicKey> {
+    let cert = Certificate::from_der(cert_der).map_err(|e| cert_err("сертификат", e))?;
+    parse_spki(
+        &cert
+            .tbs_certificate
+            .subject_public_key_info
+            .to_der()
+            .map_err(|e| cert_err("SPKI", e))?,
+    )
+}
+
+/// Собрать signed-атрибуты CMS: `contentType` + `messageDigest` (RFC 5652 §5.3).
+fn build_signed_attrs(digest: &[u8; 32]) -> Result<SignedAttributes> {
+    let content_type = Attribute {
+        oid: OID_CONTENT_TYPE,
+        values: SetOfVec::try_from(vec![Any::encode_from(&ID_DATA)
+            .map_err(|e| sign_err("contentType", e))?])
+        .map_err(|e| sign_err("contentType", e))?,
+    };
+    let message_digest = Attribute {
+        oid: OID_MESSAGE_DIGEST,
+        values: SetOfVec::try_from(vec![Any::encode_from(
+            &OctetString::new(digest.as_slice())
+                .map_err(|e| sign_err("messageDigest", e))?,
+        )
+        .map_err(|e| sign_err("messageDigest", e))?])
+        .map_err(|e| sign_err("messageDigest", e))?,
+    };
+    SetOfVec::try_from(vec![content_type, message_digest])
+        .map_err(|e| sign_err("signed-атрибуты", e))
+}
+
+/// Отсоединённая CMS `SignedData` со signed-атрибутами для ГОСТ-ключа.
+///
+/// Подписывается DER-кодировка `SignedAttributes` (тег SET OF), а не
+/// контекстный `[0]` — так требует RFC 5652 §5.4.
+pub fn sign_detached_cms(data: &[u8], sk: &SecretKey, cert_der: &[u8]) -> Result<Vec<u8>> {
+    let cert = Certificate::from_der(cert_der).map_err(|e| sign_err("сертификат", e))?;
+
+    let content_digest = streebog256(data);
+    let attrs = build_signed_attrs(&content_digest)?;
+    let attrs_der = attrs.to_der().map_err(|e| sign_err("signed-атрибуты", e))?;
+
+    // Подпись — по дайджесту самих атрибутов (RFC 5652 §5.4).
+    let attrs_digest = streebog256(&attrs_der);
+    let signature = gost2012::sign(&attrs_digest, sk, curve(), &mut rand::thread_rng());
+
+    let sid = SignerIdentifier::IssuerAndSerialNumber(IssuerAndSerialNumber {
+        issuer: cert.tbs_certificate.issuer.clone(),
+        serial_number: cert.tbs_certificate.serial_number.clone(),
+    });
+
+    let signer_info = SignerInfo {
+        version: CmsVersion::V1,
+        sid,
+        digest_alg: alg_streebog256(),
+        signed_attrs: Some(attrs),
+        signature_algorithm: alg_gost_sign(),
+        signature: SignatureValue::new(signature.to_vec())
+            .map_err(|e| sign_err("signature value", e))?,
+        unsigned_attrs: None,
+    };
+
+    let signed_data = SignedData {
+        version: CmsVersion::V1,
+        digest_algorithms: DigestAlgorithmIdentifiers::try_from(vec![alg_streebog256()])
+            .map_err(|e| sign_err("digest algorithms", e))?,
+        encap_content_info: EncapsulatedContentInfo {
+            econtent_type: ID_DATA,
+            econtent: None, // отсоединённая подпись
+        },
+        certificates: Some(
+            CertificateSet::try_from(vec![CertificateChoices::Certificate(cert)])
+                .map_err(|e| sign_err("certificates", e))?,
+        ),
+        crls: None,
+        signer_infos: SignerInfos::try_from(vec![signer_info])
+            .map_err(|e| sign_err("signer infos", e))?,
+    };
+
+    let content_info = ContentInfo {
+        content_type: ID_SIGNED_DATA,
+        content: Any::encode_from(&signed_data).map_err(|e| sign_err("signed data", e))?,
+    };
+    content_info.to_der().map_err(|e| sign_err("content info", e))
+}
+
+/// Проверить отсоединённую CMS-подпись ГОСТ.
+///
+/// Проверяется: наличие signed-атрибутов, `messageDigest` = Стрибог-256(данные),
+/// подпись по DER атрибутов ключом из встроенного сертификата.
+/// Доверие к самому сертификату (цепочка/CRL/OCSP) — отдельный слой.
+pub fn verify_detached_cms(data: &[u8], cms_der: &[u8]) -> Result<bool> {
+    let content_info =
+        ContentInfo::from_der(cms_der).map_err(|e| sign_err("PKCS#7", e))?;
+    if content_info.content_type != ID_SIGNED_DATA {
+        return Err(sign_err("PKCS#7", "это не signed_data"));
+    }
+    let signed_data_der = content_info
+        .content
+        .to_der()
+        .map_err(|e| sign_err("signed_data", e))?;
+    let signed_data =
+        SignedData::from_der(&signed_data_der).map_err(|e| sign_err("signed_data", e))?;
+
+    let certs = signed_data
+        .certificates
+        .as_ref()
+        .ok_or_else(|| sign_err("подпись", "в подписи нет сертификата"))?;
+    let signer = signed_data
+        .signer_infos
+        .0
+        .as_slice()
+        .first()
+        .ok_or_else(|| sign_err("подпись", "в подписи нет подписанта"))?;
+
+    // ГОСТ-подпись обязана быть со signed-атрибутами.
+    if signer.signature_algorithm.oid != OID_GOST_SIGN_256 {
+        return Err(sign_err(
+            "подпись",
+            format!("не ГОСТ-подпись: {}", signer.signature_algorithm.oid),
+        ));
+    }
+    if signer.digest_alg.oid != OID_STREEBOG_256 {
+        return Err(sign_err(
+            "подпись",
+            format!("не Стрибог-256: {}", signer.digest_alg.oid),
+        ));
+    }
+
+    // Сертификат подписанта — по issuer+serial.
+    let signer_cert = match &signer.sid {
+        SignerIdentifier::IssuerAndSerialNumber(sid) => certs.0.iter().find_map(|ch| match ch {
+            CertificateChoices::Certificate(c)
+                if c.tbs_certificate.issuer == sid.issuer
+                    && c.tbs_certificate.serial_number == sid.serial_number =>
+            {
+                Some(c.clone())
+            }
+            _ => None,
+        }),
+        _ => None,
+    }
+    .or_else(|| {
+        certs.0.iter().find_map(|ch| match ch {
+            CertificateChoices::Certificate(c) => Some(c.clone()),
+            _ => None,
+        })
+    })
+    .ok_or_else(|| sign_err("подпись", "сертификат подписанта не найден"))?;
+
+    let pk = parse_spki(
+        &signer_cert
+            .tbs_certificate
+            .subject_public_key_info
+            .to_der()
+            .map_err(|e| sign_err("SPKI", e))?,
+    )?;
+
+    // messageDigest обязан совпасть с хэшем данных.
+    let attrs = signer
+        .signed_attrs
+        .as_ref()
+        .ok_or_else(|| sign_err("подпись", "нет signed-атрибутов"))?;
+    let expected = streebog256(data);
+
+    let mut digest_ok = false;
+    for attr in attrs.iter().filter(|a| a.oid == OID_MESSAGE_DIGEST) {
+        for value in attr.values.iter() {
+            if let Ok(os) = value.decode_as::<OctetString>() {
+                digest_ok |= os.as_bytes() == expected.as_slice();
+            }
+        }
+    }
+    if !digest_ok {
+        return Ok(false);
+    }
+
+    let attrs_der = attrs.to_der().map_err(|e| sign_err("signed-атрибуты", e))?;
+    let attrs_digest = streebog256(&attrs_der);
+
+    let sig_bytes = signer.signature.as_bytes();
+    if sig_bytes.len() != SIGNATURE_LEN {
+        return Err(sign_err("подпись", "неверная длина подписи"));
+    }
+    let mut sig = [0u8; SIGNATURE_LEN];
+    sig.copy_from_slice(sig_bytes);
+
+    Ok(gost2012::verify(&attrs_digest, &pk, &sig, curve()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gost2012::streebog256;
+
+    fn identity(cn: &str) -> GostIdentity {
+        generate_identity(&SelfSignedParams {
+            common_name: cn.to_string(),
+            days: 30,
+            serial: Some(vec![0x2a, 0x7b, 0x01]),
+        })
+        .expect("идентичность создаётся")
+    }
+
+    #[test]
+    fn spki_roundtrip_and_profile() {
+        let id = identity("Тест УНЭП");
+
+        let der = spki_der(&id.public).expect("SPKI кодируется");
+        let parsed = parse_spki(&der).expect("SPKI разбирается");
+        assert_eq!(parsed.to_octets_le(), id.public.to_octets_le());
+
+        // Проверяем именно DER-байты профиля (RFC 9215 §4.2/§4.3).
+        let spki = SubjectPublicKeyInfoOwned::from_der(&der).expect("SPKI");
+        assert_eq!(spki.algorithm.oid, OID_GOST_PUBKEY_256);
+        let params = spki
+            .algorithm
+            .parameters
+            .as_ref()
+            .expect("параметры есть")
+            .to_der()
+            .expect("DER");
+        // SEQUENCE { OID 1.2.643.7.1.2.1.1.1 } = 30 0B 06 09 2A 85 03 07 01 02 01 01 01
+        assert_eq!(
+            params,
+            vec![0x30, 0x0b, 0x06, 0x09, 0x2a, 0x85, 0x03, 0x07, 0x01, 0x02, 0x01, 0x01, 0x01],
+            "params SPKI должны быть SEQUENCE{{paramSetA}}"
+        );
+
+        // subjectPublicKey = OCTET STRING(64) с LE x‖y.
+        let bits = spki.subject_public_key.as_bytes().expect("bits");
+        assert_eq!(bits[0], 0x04, "внутри BIT STRING — OCTET STRING");
+        assert_eq!(bits[1], 0x40, "длина содержимого OCTET STRING = 64");
+        assert_eq!(&bits[2..], id.public.to_octets_le().as_slice());
+    }
+
+    #[test]
+    fn saved_identity_roundtrip_includes_trust_anchor() {
+        let id = identity("ООО Ромашка, УНЭП");
+        let dir = std::env::temp_dir().join(format!("ezp-gost-files-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let (key_path, cert_path) = save_identity(&dir, &id).expect("файлы идентичности");
+        assert!(key_path.exists() && cert_path.exists());
+
+        // `cert.pem` — корень доверия для собственных подписей (как у RSA-пути):
+        // он обязан разбираться обратно в тот же DER.
+        let pem_text = std::fs::read_to_string(dir.join("cert.pem")).expect("cert.pem");
+        let ders = crate::trust::pem_to_ders(&pem_text);
+        assert_eq!(ders.len(), 1, "в cert.pem ровно один сертификат");
+        assert_eq!(ders[0], id.cert_der, "PEM и DER — один и тот же сертификат");
+
+        // Обратное чтение — ровно то, что делает `esign sign --algo gost2012-256`.
+        let signer = GostSigner::from_cert_dir(&dir).expect("подписант из файлов");
+        assert_eq!(signer.certificate_ders(), [id.cert_der.clone()]);
+        assert_eq!(signer.sign_attrs(b"\x31\x00").len(), SIGNATURE_LEN);
+
+        // Ключ и сертификат от разных идентичностей — отказ на входе.
+        let other = identity("Чужой");
+        std::fs::write(dir.join("gost_cert.der"), &other.cert_der).expect("подмена");
+        assert!(
+            GostSigner::from_cert_dir(&dir).is_err(),
+            "чужой сертификат рядом с ключом не должен приниматься"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pkcs8_roundtrip_and_profile() {
+        let id = identity("Тест УНЭП").secret;
+        let der = pkcs8_der(&id).expect("PKCS#8 кодируется");
+
+        // version на проводе = 0 (v1), далее алгоритм и OCTET STRING(32).
+        assert_eq!(der[0], 0x30, "SEQUENCE");
+        assert_eq!(&der[2..5], &[0x02, 0x01, 0x00], "version = v1(0)");
+
+        let back = parse_pkcs8(&der).expect("PKCS#8 разбирается");
+        assert_eq!(back.to_le_bytes(), id.to_le_bytes(), "скаляр LE сохраняется");
+
+        let pki = pkcs8::PrivateKeyInfo::from_der(&der).expect("PKCS#8");
+        assert_eq!(pki.private_key.len(), 32, "скаляр 32 байта LE без обёртки");
+        assert_eq!(pki.algorithm.oid, OID_GOST_PUBKEY_256);
+    }
+
+    #[test]
+    fn self_signed_cert_verifies() {
+        let id = identity("ООО Ромашка, УНЭП");
+        assert!(
+            verify_self_signed(&id.cert_der).expect("сертификат разбирается"),
+            "самоподпись не сходится"
+        );
+
+        let cert = Certificate::from_der(&id.cert_der).expect("сертификат");
+        assert_eq!(cert.signature_algorithm.oid, OID_GOST_SIGN_256);
+        assert_eq!(
+            cert.tbs_certificate.signature.oid,
+            OID_GOST_SIGN_256,
+            "внутренний и внешний AlgorithmIdentifier должны совпадать"
+        );
+        assert_eq!(
+            cert.signature.as_bytes().expect("bits").len(),
+            SIGNATURE_LEN
+        );
+
+        // Порча TBS ломает проверку.
+        let mut bad = id.cert_der.clone();
+        let pos = bad.len() / 2;
+        bad[pos] ^= 0xff;
+        match verify_self_signed(&bad) {
+            Ok(ok) => assert!(!ok, "испорченный сертификат прошёл проверку"),
+            Err(_) => {} // разбор не удался — тоже приемлемый отказ
+        }
+    }
+
+    #[test]
+    fn detached_cms_roundtrip() {
+        let id = identity("Тест CMS");
+        let data = b"\xd0\x94\xd0\xbe\xd0\xba\xd1\x83\xd0\xbc\xd0\xb5\xd0\xbd\xd1\x82"; // «Документ»
+
+        let cms_der = sign_detached_cms(data, &id.secret, &id.cert_der).expect("CMS строится");
+        assert!(
+            verify_detached_cms(data, &cms_der).expect("CMS разбирается"),
+            "подпись не прошла проверку"
+        );
+
+        // Изменённые данные — отказ.
+        let mut other = data.to_vec();
+        other[0] ^= 1;
+        assert!(
+            !verify_detached_cms(&other, &cms_der).expect("CMS разбирается"),
+            "подпись прошла на чужих данных"
+        );
+
+        // Изменённая подпись — отказ.
+        let mut tampered = cms_der.clone();
+        let last = tampered.len() - 1;
+        tampered[last] ^= 0xff;
+        match verify_detached_cms(data, &tampered) {
+            Ok(ok) => assert!(!ok, "испорченная подпись принята"),
+            Err(_) => {}
+        }
+    }
+
+    #[test]
+    fn cms_has_signed_attributes_and_streebog_oids() {
+        let id = identity("Тест атрибутов");
+        let data = b"payload";
+        let cms_der = sign_detached_cms(data, &id.secret, &id.cert_der).expect("CMS");
+
+        let ci = ContentInfo::from_der(&cms_der).expect("ContentInfo");
+        let sd_der = ci.content.to_der().expect("SignedData");
+        let sd = SignedData::from_der(&sd_der).expect("SignedData");
+        let si = sd.signer_infos.0.as_slice().first().expect("подписант");
+
+        assert!(si.signed_attrs.is_some(), "signed-атрибуты обязательны");
+        let attrs = si.signed_attrs.as_ref().expect("attrs");
+        assert!(
+            attrs.iter().any(|a| a.oid == OID_CONTENT_TYPE),
+            "нет contentType"
+        );
+        assert!(
+            attrs.iter().any(|a| a.oid == OID_MESSAGE_DIGEST),
+            "нет messageDigest"
+        );
+        assert_eq!(si.digest_alg.oid, OID_STREEBOG_256);
+        assert_eq!(si.signature_algorithm.oid, OID_GOST_SIGN_256);
+        assert!(
+            si.digest_alg.parameters.is_none(),
+            "params Стрибога должны быть опущены"
+        );
+        assert!(
+            si.signature_algorithm.parameters.is_none(),
+            "params подписи должны быть опущены"
+        );
+
+        // messageDigest = Стрибог-256(данные), а не, скажем, SHA-256.
+        let expected = streebog256(data);
+        let md = attrs
+            .iter()
+            .find(|a| a.oid == OID_MESSAGE_DIGEST)
+            .and_then(|a| a.values.iter().next().cloned())
+            .expect("messageDigest");
+        let os = md.decode_as::<OctetString>().expect("OctetString");
+        assert_eq!(os.as_bytes(), expected.as_slice());
+    }
+}

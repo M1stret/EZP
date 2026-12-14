@@ -14,6 +14,7 @@
 pub mod audit;
 pub mod certgen;
 pub mod cms;
+pub mod gost;
 pub mod config;
 pub mod pkcs11;
 pub mod secret;

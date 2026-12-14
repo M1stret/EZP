@@ -890,6 +890,7 @@ dependencies = [
  "cryptoki",
  "der",
  "dirs",
+ "gost2012",
  "hex",
  "hostname",
  "keystore-core",
@@ -1079,6 +1080,17 @@ checksum = "f0d8a4362ccb29cb0b265253fb0a2728f592895ee6854fd9bc13f2ffda266ff1"
 dependencies = [
  "opaque-debug",
  "polyval",
+]
+
+[[package]]
+name = "gost2012"
+version = "0.1.2"
+dependencies = [
+ "num-bigint",
+ "rand_core 0.6.4",
+ "streebog",
+ "thiserror 2.0.21",
+ "zeroize",
 ]
 
 [[package]]
@@ -1810,6 +1822,7 @@ dependencies = [
  "ed25519",
  "ed25519-dalek",
  "flate2",
+ "gost2012",
  "lopdf",
  "p12-keystore",
  "p256",

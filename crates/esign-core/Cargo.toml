@@ -6,6 +6,7 @@ license.workspace = true
 description = "Ядро EZP: конфиг, секреты в ОЗУ, журнал с хэш-цепочкой, сертификаты, CMS"
 
 [dependencies]
+gost2012 = { path = "../gost2012" }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

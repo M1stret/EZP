@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/gost2012",
     "crates/esign-core",
     "crates/esign-pdf",
     "crates/esign-cli",
@@ -10,6 +11,7 @@ members = [
     # не требовал webkit2gtk.
 ]
 default-members = [
+    "crates/gost2012",
     "crates/esign-core",
     "crates/esign-pdf",
     "crates/esign-cli",

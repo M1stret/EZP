@@ -54,7 +54,9 @@ jobs:
       # ГОСТ-ветки лежат и в pdf_signer (vendored, вне workspace) — проверяем
       # отдельно, чтобы правки доверенной части не оставались непроверенными.
       # Только `--lib`: собственные тест-цели pdf_signer собираются с фичей
-      # `testkit`, которой в этом режиме нет.
+      # `testkit`, которой в этом режиме нет. И без `--locked`: свой Cargo.lock
+      # у vendored-крейта отстаёт от манифеста, `--locked` падает на его
+      # обновлении.
       - name: Статический анализ pdf_signer (vendored, lib)
-        run: cargo clippy --locked --lib -- -D warnings
+        run: cargo clippy --lib -- -D warnings
         working-directory: third_party/pdf_signer

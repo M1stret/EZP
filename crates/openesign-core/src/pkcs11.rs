@@ -630,8 +630,12 @@ fn raw_mechanism_list(module: &Path, slot_id: u64) -> Option<Vec<u64>> {
             return None;
         }
         list.truncate(count as usize);
-        // CK_MECHANISM_TYPE == CK_ULONG == u64 на всех поддерживаемых платформах.
-        Some(list)
+        // CK_ULONG разной ширины: 32 бита на Windows, 64 на Unix, а
+        // `GostMechanisms` работает с u64. На Linux приведение «лишнее»,
+        // поэтому clippy его и пришлось заглушить — иначе сборка Windows
+        // (там `CK_MECHANISM_TYPE` = u32) не скомпилируется.
+        #[allow(clippy::useless_conversion)]
+        Some(list.into_iter().map(u64::from).collect())
     }
 }
 

@@ -114,8 +114,8 @@ fn gost_token_full_path() {
 
         let sig_path = target.with_file_name("document.bin.sig");
         assert!(sig_path.exists(), "файл .sig не создан");
-        let verify =
-            openesign_core::cms::verify_detached(&cfg, &target, &sig_path).expect("verify_detached");
+        let verify = openesign_core::cms::verify_detached(&cfg, &target, &sig_path)
+            .expect("verify_detached");
         assert!(verify.ok, "ГОСТ-подпись с токена не сошлась при проверке");
 
         // 4. Подмена данных ломает проверку — иначе тест ничего не стоит.
@@ -145,7 +145,9 @@ fn gost_token_swapped_halves_are_fixed() {
     let ran = with_mock("combined", true, |module| {
         let token = open_token(module);
         let data = b"payload for swapped signature test";
-        let raw = token.sign_data(data).expect("подпись с переставленными половинами");
+        let raw = token
+            .sign_data(data)
+            .expect("подпись с переставленными половинами");
 
         // Проверяем напрямую: то, что вернул OpenESign, обязано сходиться.
         let cert = &token.certificate_ders()[0];

@@ -1017,7 +1017,7 @@ dependencies = [
 
 [[package]]
 name = "gost-token-mock"
-version = "0.1.5"
+version = "0.2.0"
 dependencies = [
  "cryptoki-sys",
  "openesign-gost",
@@ -1663,7 +1663,7 @@ checksum = "c08d65885ee38876c4f86fa503fb49d7b507c2b62552df7c70b2fce627e06381"
 
 [[package]]
 name = "openesign-cli"
-version = "0.1.5"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "clap",
@@ -1675,7 +1675,7 @@ dependencies = [
 
 [[package]]
 name = "openesign-core"
-version = "0.1.5"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "cms",
@@ -1715,7 +1715,7 @@ dependencies = [
 
 [[package]]
 name = "openesign-gost"
-version = "0.1.5"
+version = "0.2.0"
 dependencies = [
  "num-bigint",
  "rand_core 0.6.4",
@@ -1726,7 +1726,7 @@ dependencies = [
 
 [[package]]
 name = "openesign-pdf"
-version = "0.1.5"
+version = "0.2.0"
 dependencies = [
  "ab_glyph",
  "chrono",

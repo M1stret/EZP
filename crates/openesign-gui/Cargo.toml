@@ -3,7 +3,7 @@ name = "openesign-gui"
 version = "0.2.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
-description = "EZP — графический интерфейс (Tauri 2): подписание, сертификат, журнал, настройки"
+description = "OpenESign — графический интерфейс (Tauri 2): подписание, сертификат, журнал, настройки"
 publish = false
 
 # Отдельный workspace: GUI собирается отдельно (Windows + WebView2),

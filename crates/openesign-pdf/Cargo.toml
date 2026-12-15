@@ -3,7 +3,7 @@ name = "openesign-pdf"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Подпись и проверка PDF (PAdES) для EZP: штамп с кириллицей и QR, TSA, LTV"
+description = "Подпись и проверка PDF (PAdES) для OpenESign: штамп с кириллицей и QR, TSA, LTV"
 
 [dependencies]
 openesign-core = { path = "../openesign-core" }

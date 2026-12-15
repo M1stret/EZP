@@ -3,7 +3,7 @@ name = "openesign-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Ядро EZP: конфиг, секреты в ОЗУ, журнал с хэш-цепочкой, сертификаты, CMS"
+description = "Ядро OpenESign: конфиг, секреты в ОЗУ, журнал с хэш-цепочкой, сертификаты, CMS"
 
 [dependencies]
 openesign-gost = { path = "../openesign-gost" }

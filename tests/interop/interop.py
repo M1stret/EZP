@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Интероперабельность Python ↔ Rust: подписывает и проверяет тем же стеком,
-что и исходная Python-версия EZP (pyHanko + cryptography).
+что и исходная Python-версия проекта (тогда он назывался EZP; pyHanko + cryptography).
 
     python3 interop.py verify-pdf  <pdf> <data_dir>
     python3 interop.py verify-sig  <file> <file.sig> <data_dir>

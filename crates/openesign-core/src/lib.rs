@@ -1,4 +1,4 @@
-//! openesign-core — ядро EZP на чистом Rust.
+//! openesign-core — ядро OpenESign на чистом Rust.
 //!
 //! Порт Python-модулей:
 //! * `config`    ← `esign_common.load_config/save_config` (тот же `config.json`)

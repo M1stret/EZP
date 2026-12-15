@@ -6,7 +6,8 @@
 
 use std::time::Duration;
 
-pub const LATEST_RELEASE_URL: &str = "https://api.github.com/repos/M1stret/EZP/releases/latest";
+pub const LATEST_RELEASE_URL: &str =
+    "https://api.github.com/repos/M1stret/OpenESign/releases/latest";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Результат проверки обновления.
@@ -68,7 +69,7 @@ pub fn check_for_update() -> crate::Result<UpdateInfo> {
     let url = json
         .get("html_url")
         .and_then(|v| v.as_str())
-        .unwrap_or("https://github.com/M1stret/EZP/releases")
+        .unwrap_or("https://github.com/M1stret/OpenESign/releases")
         .to_string();
     let notes = json
         .get("body")

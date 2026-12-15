@@ -1,4 +1,4 @@
-//! EZP GUI — Tauri 2. Фронтенд (ui/) вызывает эти команды через
+//! OpenESign GUI — Tauri 2. Фронтенд (ui/) вызывает эти команды через
 //! `window.__TAURI__.core.invoke(...)`. Вся криптография — в `openesign-core`
 //! и `openesign-pdf`, здесь только состояние (пароль с TTL, блокировка) и IPC.
 
@@ -12,7 +12,7 @@ use openesign_core::config::Config;
 use openesign_core::secret::SecretHolder;
 use openesign_pdf::{check_pdf, sign_one, PdfCheckResult, SignResult};
 use serde::{Deserialize, Serialize};
-use tauri::{Emitter, Manager, State};
+use tauri::{Emitter, State};
 
 /// Пароль живёт в памяти 15 минут (как в Python-версии).
 const PASSWORD_TTL: Duration = Duration::from_secs(15 * 60);
@@ -1130,7 +1130,7 @@ async fn update_check() -> openesign_core::update::UpdateInfo {
         current: env!("CARGO_PKG_VERSION").to_string(),
         latest: String::new(),
         update_available: false,
-        url: "https://github.com/M1stret/EZP/releases".to_string(),
+        url: "https://github.com/M1stret/OpenESign/releases".to_string(),
         notes,
     };
     match tauri::async_runtime::spawn_blocking(openesign_core::update::check_for_update).await {
@@ -1140,11 +1140,11 @@ async fn update_check() -> openesign_core::update::UpdateInfo {
     }
 }
 
-/// Открыть ссылку в браузере. Разрешены только страницы релизов EZP.
+/// Открыть ссылку в браузере. Разрешены только страницы релизов OpenESign.
 #[tauri::command]
 fn open_url(url: String) -> Result<(), String> {
-    if !url.starts_with("https://github.com/M1stret/EZP") {
-        return Err("разрешено открывать только страницы релизов EZP".into());
+    if !url.starts_with("https://github.com/M1stret/OpenESign") {
+        return Err("разрешено открывать только страницы релизов OpenESign".into());
     }
     #[cfg(target_os = "windows")]
     let cmd = std::process::Command::new("cmd")
@@ -1210,11 +1210,10 @@ pub fn run() {
             update_check,
             open_url
         ])
-        .setup(|app| {
-            let win = app.get_webview_window("main").ok_or("нет окна")?;
-            let _ = win.set_title("EZP — личная электронная подпись");
-            Ok(())
-        })
+        // Заголовок окна берётся из tauri.conf.json и <title> страницы.
+        // Раньше здесь стоял set_title("EZP — …") — он перебивал конфиг и
+        // пережил переименование проекта, поэтому убран: одно место — один
+        // источник правды.
         .run(tauri::generate_context!())
         .expect("ошибка запуска Tauri");
 }

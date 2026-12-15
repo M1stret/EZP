@@ -27,7 +27,7 @@
   "bundle": {
     "active": false,
     "shortDescription": "Личная электронная подпись документов (PDF, любые файлы)",
-    "longDescription": "EZP: подпись PDF с штампом и QR-кодом, PAdES (TSA/LTV), отсоединённые подписи, журнал с хеш-цепочкой.",
+    "longDescription": "OpenESign: подпись PDF с штампом и QR-кодом, PAdES (TSA/LTV), отсоединённые подписи, журнал с хеш-цепочкой.",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

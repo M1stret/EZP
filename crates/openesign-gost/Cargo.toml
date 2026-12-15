@@ -3,7 +3,7 @@ name = "openesign-gost"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "ГОСТ Р 34.10-2012 (256 бит) и Стрибог-256: примитивы УНЭП для EZP"
+description = "ГОСТ Р 34.10-2012 (256 бит) и Стрибог-256: примитивы УНЭП для OpenESign"
 
 [dependencies]
 streebog = "0.10"

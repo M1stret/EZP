@@ -1,4 +1,4 @@
-/* EZP — логика интерфейса. Общается с Rust через Tauri IPC (invoke). */
+/* OpenESign — логика интерфейса. Общается с Rust через Tauri IPC (invoke). */
 'use strict';
 
 const { invoke } = window.__TAURI__.core;
@@ -229,7 +229,7 @@ async function checkUpdates() {
     const info = await invoke('update_check');
     if (!info || !info.update_available) return;
     if (sessionStorage.getItem('ezp_update_dismissed') === info.latest) return;
-    $('updateText').textContent = `Доступна новая версия EZP ${info.latest} (у вас ${info.current})`;
+    $('updateText').textContent = `Доступна новая версия OpenESign ${info.latest} (у вас ${info.current})`;
     $('updateOpenBtn').onclick = () => invoke('open_url', { url: info.url });
     $('updateDismissBtn').onclick = () => {
       sessionStorage.setItem('ezp_update_dismissed', info.latest);

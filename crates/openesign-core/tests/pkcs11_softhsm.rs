@@ -11,7 +11,7 @@
 //! на Windows CI и при обычной разработке).
 //!
 //! НИКОГДА не указывайте боевой токен: тест генерирует в токене ключевые
-//! пары и самоподписанные сертификаты с метками `ezp-e2e-*`.
+//! пары и самоподписанные сертификаты с метками `openesign-e2e-*`.
 
 use std::path::PathBuf;
 use std::str::FromStr;
@@ -289,7 +289,7 @@ fn cert_der(session: &Session, kind: TokenKeyKind, label: &str, _id: &[u8]) -> V
         .expect("приватный ключ");
 
     let material = public_key_material(session, label, kind);
-    let name = Name::from_str("CN=ezp-softhsm-e2e,O=EZP Test").expect("DN");
+    let name = Name::from_str("CN=openesign-softhsm-e2e,O=OpenESign Test").expect("DN");
     let serial = SerialNumber::from(0x6570u32);
     let validity =
         Validity::from_now(std::time::Duration::from_secs(365 * 24 * 3600)).expect("validity");
@@ -416,7 +416,7 @@ fn case(kind: TokenKeyKind, label: &str, id: &[u8]) {
     assert!(token.certificate_ders()[0].len() > 100);
 
     // 3. Отсоединённая подпись `.sig` roundtrip.
-    let dir = std::env::temp_dir().join(format!("ezp-e2e-{}-{}", label, std::process::id()));
+    let dir = std::env::temp_dir().join(format!("openesign-e2e-{}-{}", label, std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let target = dir.join("document.bin");
     std::fs::write(&target, b"esign pkcs11 e2e payload\x00\x01\x02").unwrap();
@@ -473,6 +473,10 @@ fn pkcs11_softhsm_roundtrip() {
         eprintln!("пропуск: ESIGN_TEST_PKCS11_MODULE не задан (SoftHSM2 не настроен)");
         return;
     }
-    case(TokenKeyKind::Rsa, "ezp-e2e-rsa", b"ezp-e2e-rsa");
-    case(TokenKeyKind::EcdsaP256, "ezp-e2e-ec", b"ezp-e2e-ec");
+    case(TokenKeyKind::Rsa, "openesign-e2e-rsa", b"openesign-e2e-rsa");
+    case(
+        TokenKeyKind::EcdsaP256,
+        "openesign-e2e-ec",
+        b"openesign-e2e-ec",
+    );
 }

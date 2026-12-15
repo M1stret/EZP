@@ -1,4 +1,4 @@
-//! CLI EZP — замена Python-скриптов 1-в-1.
+//! CLI OpenESign — замена Python-скриптов 1-в-1.
 //!
 //! ```text
 //! openesign generate                          # создать ключ и сертификат
@@ -398,7 +398,7 @@ fn cmd_doctor(cfg: &Config, json: bool) -> Result<u8, u8> {
         return if problems == 0 { Ok(0) } else { Err(1) };
     }
 
-    println!("EZP doctor — диагностика\n");
+    println!("OpenESign — диагностика\n");
     println!(
         "Каталог данных : {}",
         report["data_dir"].as_str().unwrap_or("")
@@ -549,11 +549,11 @@ fn cmd_update_check(json: bool) -> Result<u8, u8> {
                 );
             } else if info.update_available {
                 println!(
-                    "Доступна новая версия EZP: {} (у вас {}).\nСкачать: {}",
+                    "Доступна новая версия OpenESign: {} (у вас {}).\nСкачать: {}",
                     info.latest, info.current, info.url
                 );
             } else {
-                println!("У вас актуальная версия EZP ({}).", info.current);
+                println!("У вас актуальная версия OpenESign ({}).", info.current);
             }
             Ok(0)
         }
@@ -1283,7 +1283,7 @@ fn write_verify_report(
         chrono::Utc::now().format("%Y-%m-%d %H:%M:%S")
     ));
     lines.push(
-        "Проверка подписи выполнена EZP (openesign verify). Отчёт сформирован автоматически."
+        "Проверка подписи выполнена OpenESign (openesign verify). Отчёт сформирован автоматически."
             .to_string(),
     );
     lines.push(openesign_pdf::report::RULE.to_string());
@@ -1337,7 +1337,7 @@ fn write_verify_report(
         .map(|e| e.eq_ignore_ascii_case("pdf"))
         .unwrap_or(false);
     if is_pdf {
-        openesign_pdf::write_text_pdf(report_path, "EZP — отчёт о проверке подписи", &lines)
+        openesign_pdf::write_text_pdf(report_path, "OpenESign — отчёт о проверке подписи", &lines)
             .map_err(|e| {
                 eprintln!("ОШИБКА формирования PDF-отчёта: {e}");
                 1u8

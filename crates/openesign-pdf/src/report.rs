@@ -323,7 +323,7 @@ mod tests {
             "Подпись #1: CN=Тестов Тест Тестович".to_string(),
             RULE.to_string(),
         ];
-        write_text_pdf(&out, "EZP — отчёт о проверке подписи", &lines).expect("report pdf");
+        write_text_pdf(&out, "OpenESign — отчёт о проверке подписи", &lines).expect("report pdf");
         let bytes = std::fs::read(&out).unwrap();
         assert!(bytes.starts_with(b"%PDF-"));
         assert!(bytes.len() > 1000);

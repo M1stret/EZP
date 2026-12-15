@@ -3,7 +3,7 @@ name = "openesign-cli"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "CLI EZP: generate/sign/verify/batch (замена Python-скриптов 1-в-1)"
+description = "CLI OpenESign: generate/sign/verify/batch (замена Python-скриптов 1-в-1)"
 
 [[bin]]
 name = "openesign"

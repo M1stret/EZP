@@ -97,6 +97,53 @@ pub struct CertReport {
     pub fingerprint_sha256: String,
 }
 
+/// Что слот умеет из ГОСТ-подписи (для `token-info`/`doctor`).
+///
+/// Считается по `C_GetMechanismList` до входа по PIN: это свойство модуля,
+/// а не конкретного ключа.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct GostReport {
+    /// Комбинированный `CKM_GOSTR3410_WITH_GOSTR3411_2012_256` — рабочий путь.
+    pub sign_256: bool,
+    /// Только «сырой» `CKM_GOSTR3410` (нужен готовый 32-байтный хэш).
+    pub raw_sign_256: bool,
+    /// Комбинированный 512-битный механизм.
+    pub sign_512: bool,
+    /// Только «сырой» 512-битный механизм.
+    pub raw_sign_512: bool,
+    /// Человеческая расшифровка для вывода.
+    pub summary: String,
+}
+
+impl GostReport {
+    /// Расшифровка возможностей в одну строку — одна и та же для CLI и GUI.
+    pub fn summary_of(m: &GostMechanisms) -> String {
+        if m.sign_256 && m.sign_512 {
+            "подпись 256 и 512 (модуль хэширует сам)".to_string()
+        } else if m.sign_256 {
+            "подпись 256 (модуль хэширует сам); 512 — нет".to_string()
+        } else if m.raw_sign_256 || m.raw_sign_512 {
+            "только «сырые» механизмы ГОСТ (подпись готового хэш-кода) — \
+             OpenESign с таким модулем подписывать не будет"
+                .to_string()
+        } else {
+            "не поддерживается модулем".to_string()
+        }
+    }
+}
+
+impl From<&GostMechanisms> for GostReport {
+    fn from(m: &GostMechanisms) -> Self {
+        Self {
+            sign_256: m.sign_256,
+            raw_sign_256: m.raw_sign_256,
+            sign_512: m.sign_512,
+            raw_sign_512: m.raw_sign_512,
+            summary: Self::summary_of(m),
+        }
+    }
+}
+
 /// Сведения об одном слоте/токене (для `token-info`).
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct SlotReport {
@@ -108,6 +155,8 @@ pub struct SlotReport {
     pub certs: Vec<CertReport>,
     /// Метки закрытых ключей (заполняется только при входе по PIN).
     pub private_key_labels: Vec<String>,
+    /// ГОСТ-возможности модуля для этого слота.
+    pub gost: GostReport,
 }
 
 /// Инвентаризация модуля (для `openesign token-info`).
@@ -290,7 +339,9 @@ pub fn inventory(spec: &TokenSpec, pin: Option<&SecretHolder>) -> Result<TokenIn
             serial: ti.serial_number().to_string(),
             certs: Vec::new(),
             private_key_labels: Vec::new(),
+            gost: GostReport::from(&GostMechanisms::default()),
         };
+        report.gost = GostReport::from(&gost_mechanisms_of(&spec.module, slot));
         if report.initialized {
             let session = pkcs11
                 .open_ro_session(slot)
@@ -359,7 +410,7 @@ impl TokenSession {
             Some(k) => k,
             None => kind_from_cert(&cert_ders[0])?,
         };
-        let gost_mechanisms = gost_mechanisms_of(&pkcs11, slot);
+        let gost_mechanisms = gost_mechanisms_of(&spec.module, slot);
 
         Ok(Self {
             session,
@@ -535,16 +586,52 @@ impl Drop for TokenSession {
 
 /// ГОСТ-механизмы модуля: `C_GetMechanismList` → [`GostMechanisms`].
 ///
+/// Почему не через `cryptoki`: `Pkcs11::get_mechanism_list` разбирает значения
+/// в `MechanismType` и **молча выбрасывает** всё, чего нет в его списке
+/// (`filter_map(|t| t.try_into().ok())`). ГОСТ-механизмы ТК 26 вендорские,
+/// в списке `cryptoki` их нет — то есть через него мы бы всегда видели «ГОСТ не
+/// поддерживается» и отказывали даже рабочему Рутокену. Поэтому список берём
+/// напрямую из `C_GetFunctionList` загруженного модуля.
+///
 /// Ошибку не пробрасываем: если модуль не отдаёт список, это не повод не
 /// подписывать RSA/ECDSA — просто ГОСТ-возможности считаем отсутствующими и
 /// потом честно откажем при попытке ГОСТ-подписи.
-fn gost_mechanisms_of(pkcs11: &Pkcs11, slot: Slot) -> GostMechanisms {
-    match pkcs11.get_mechanism_list(slot) {
-        Ok(list) => {
-            let raw: Vec<u64> = list.iter().map(|m| u64::from(*m)).collect();
-            GostMechanisms::from_list(&raw)
+fn gost_mechanisms_of(module: &Path, slot: Slot) -> GostMechanisms {
+    match raw_mechanism_list(module, slot.id()) {
+        Some(list) => GostMechanisms::from_list(&list),
+        None => GostMechanisms::default(),
+    }
+}
+
+/// Список механизмов слота «как есть», без разбора в `MechanismType`.
+fn raw_mechanism_list(module: &Path, slot_id: u64) -> Option<Vec<u64>> {
+    use cryptoki_sys::{CK_FUNCTION_LIST, CK_MECHANISM_TYPE, CK_ULONG};
+
+    // SAFETY: модуль уже загружен и инициализирован через `cryptoki` в этом же
+    // процессе; здесь мы лишь повторно берём у него `C_GetFunctionList` (dlopen
+    // вернёт тот же handle) и вызываем `C_GetMechanismList` по правилам
+    // PKCS#11: сначала узнать длину, потом получить значения.
+    unsafe {
+        let lib = libloading::Library::new(module).ok()?;
+        let get_function_list: libloading::Symbol<
+            unsafe extern "C" fn(*mut *mut CK_FUNCTION_LIST) -> CK_ULONG,
+        > = lib.get(b"C_GetFunctionList").ok()?;
+        let mut functions: *mut CK_FUNCTION_LIST = std::ptr::null_mut();
+        if get_function_list(&mut functions) != 0 || functions.is_null() {
+            return None;
         }
-        Err(_) => GostMechanisms::default(),
+        let get_mechanism_list = (*functions).C_GetMechanismList?;
+        let mut count: CK_ULONG = 0;
+        if get_mechanism_list(slot_id, std::ptr::null_mut(), &mut count) != 0 {
+            return None;
+        }
+        let mut list: Vec<CK_MECHANISM_TYPE> = vec![0; count as usize];
+        if get_mechanism_list(slot_id, list.as_mut_ptr(), &mut count) != 0 {
+            return None;
+        }
+        list.truncate(count as usize);
+        // CK_MECHANISM_TYPE == CK_ULONG == u64 на всех поддерживаемых платформах.
+        Some(list)
     }
 }
 

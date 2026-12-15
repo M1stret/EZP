@@ -45,7 +45,7 @@ jobs:
       # держим в исходном виде, чтобы не размывать локальные патчи (PATCHES.md).
       - name: Форматирование (cargo fmt --check)
         run: |
-          cargo fmt -p openesign-gost -p openesign-core -p openesign-pdf -p openesign-cli -- --check
+          cargo fmt -p openesign-gost -p openesign-core -p openesign-pdf -p openesign-cli -p gost-token-mock -- --check
           cargo fmt --manifest-path crates/openesign-gui/Cargo.toml -- --check
 
       - name: Статический анализ (cargo clippy -D warnings)
@@ -60,3 +60,14 @@ jobs:
       - name: Статический анализ pdf_signer (vendored, lib)
         run: cargo clippy --lib -- -D warnings
         working-directory: third_party/pdf_signer
+
+      # ГОСТ на PKCS#11 проверяется мок-модулем (`crates/gost-token-mock`):
+      # он отдаёт настоящую ГОСТ-подпись настоящим ключом, поэтому тест идёт
+      # по всему пути — C_GetMechanismList → C_Sign → самопроверка подписи →
+      # CMS → verify. Без этой сборки тест молча пропускается, и ГОСТ-путь
+      # остаётся непроверенным — поэтому шаг обязательный.
+      - name: ГОСТ-PKCS#11 на мок-модуле
+        run: |
+          cargo build -p gost-token-mock --locked
+          OPENESIGN_MOCK_PKCS11="$PWD/target/debug/libgost_token_mock.so" \
+            cargo test -p openesign-core --test gost_token_mock --locked -- --test-threads=1

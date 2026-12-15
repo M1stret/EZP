@@ -33,6 +33,10 @@ pem = "3.0"
 time = "0.3"
 ureq = { version = "3", default-features = false, features = ["rustls", "gzip"] }
 cryptoki = { version = "0.12", default-features = false }
+# Прямой доступ к C_GetMechanismList: cryptoki выбрасывает вендорские ГОСТ-механизмы
+# при разборе списка, а нам нужны именно они (см. `gost_mechanisms_of`).
+cryptoki-sys = "0.5"
+libloading = "0.8"
 p256 = { version = "0.13", features = ["ecdsa"] }
 p384 = { version = "0.13", features = ["ecdsa"] }
 

@@ -333,6 +333,8 @@ fn doctor_report(cfg: &Config) -> serde_json::Value {
                     "reachable": true,
                     "slots_with_token": inv.slots.len(),
                     "certificates": inv.slots.iter().map(|sl| sl.certs.len()).sum::<usize>(),
+                    "gost_256_slots": inv.slots.iter().filter(|sl| sl.gost.sign_256).count(),
+                    "gost_512_slots": inv.slots.iter().filter(|sl| sl.gost.sign_512).count(),
                 }),
                 Err(e) => {
                     problems += 1;
@@ -509,6 +511,13 @@ fn cmd_doctor(cfg: &Config, json: bool) -> Result<u8, u8> {
             pkcs11["slots_with_token"].as_u64().unwrap_or(0),
             pkcs11["certificates"].as_u64().unwrap_or(0)
         );
+        let g256 = pkcs11["gost_256_slots"].as_u64().unwrap_or(0);
+        let g512 = pkcs11["gost_512_slots"].as_u64().unwrap_or(0);
+        if g256 > 0 || g512 > 0 {
+            println!("  ГОСТ 2012      : слотов с подписью 256 — {g256}, 512 — {g512}");
+        } else {
+            println!("  ГОСТ 2012      : ни один слот не рекламирует ГОСТ-механизмы подписи");
+        }
     } else {
         println!(
             "PKCS#11        : ✗ {} недоступен{}",
@@ -1441,6 +1450,7 @@ fn cmd_token_info(module: &Path, slot: Option<u64>, login: bool, json: bool) -> 
             s.model.trim(),
             s.serial.trim()
         );
+        println!("  ГОСТ 2012      : {}", s.gost.summary);
         if !s.initialized {
             println!("  токен не инициализирован");
             continue;

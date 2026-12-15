@@ -1016,6 +1016,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "gost-token-mock"
+version = "0.1.5"
+dependencies = [
+ "cryptoki-sys",
+ "openesign-gost",
+ "rand 0.8.8",
+]
+
+[[package]]
 name = "gost94"
 version = "0.10.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1672,6 +1681,7 @@ dependencies = [
  "cms",
  "const-oid",
  "cryptoki",
+ "cryptoki-sys",
  "der",
  "dirs",
  "hex",
@@ -1679,6 +1689,7 @@ dependencies = [
  "keystore-core",
  "keystore-pkcs12",
  "libc",
+ "libloading",
  "openesign-gost",
  "p256",
  "p384",

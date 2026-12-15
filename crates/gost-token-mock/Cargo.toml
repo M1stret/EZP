@@ -1,0 +1,18 @@
+[package]
+name = "gost-token-mock"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Мок-модуль PKCS#11 с ГОСТ-механизмами ТК 26 — только для тестов OpenESign"
+publish = false
+
+[lib]
+# Именно cdylib: тест грузит этот файл через C_GetFunctionList, как настоящий
+# модуль токена (rtpkcs11ecp.so, libjcPKCS11-2.so, …).
+crate-type = ["cdylib"]
+path = "src/lib.rs"
+
+[dependencies]
+cryptoki-sys = "0.5"
+openesign-gost = { path = "../openesign-gost" }
+rand = "0.8"

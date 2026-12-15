@@ -2,6 +2,8 @@
 resolver = "2"
 members = [
     "crates/openesign-gost",
+    # Мок-модуль PKCS#11 с ГОСТ-механизмами: только для тестов (cdylib).
+    "crates/gost-token-mock",
     "crates/openesign-core",
     "crates/openesign-pdf",
     "crates/openesign-cli",

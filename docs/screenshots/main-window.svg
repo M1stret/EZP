@@ -1,0 +1,112 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 780" width="1120" height="780" font-family="Segoe UI, Inter, Arial, sans-serif">
+  <title>OpenESign — главное окно (схематичный макет, не скриншот)</title>
+  <defs>
+    <style>
+      .bg { fill: #f6f5f4; }
+      .card { fill: #ffffff; stroke: #d7d3cf; stroke-width: 1; }
+      .side { fill: #ebe8e4; }
+      .ink { fill: #2b2926; }
+      .dim { fill: #6d6862; }
+      .accent { fill: #3584e4; }
+      .accent-ink { fill: #ffffff; }
+      .nav-on { fill: #dbe7fb; }
+      .mono { font-family: JetBrains Mono, Consolas, monospace; }
+    </style>
+  </defs>
+
+  <rect class="bg" x="0" y="0" width="1120" height="780" rx="12"/>
+  <!-- заголовок окна -->
+  <rect x="0" y="0" width="1120" height="44" rx="12" fill="#e3dfda"/>
+  <rect x="0" y="30" width="1120" height="14" fill="#e3dfda"/>
+  <text class="ink" x="20" y="28" font-size="14" font-weight="600">OpenESign — личная электронная подпись</text>
+  <g class="dim" font-size="13">
+    <text x="1000" y="28">—</text><text x="1046" y="28">□</text><text x="1084" y="28">✕</text>
+  </g>
+
+  <!-- боковая панель -->
+  <rect class="side" x="0" y="44" width="248" height="736"/>
+  <g font-size="15">
+    <text class="ink" x="24" y="92" font-weight="700" font-size="17">OpenESign</text>
+    <text class="dim" x="24" y="112" font-size="12">v0.1.5 · УНЭП-класс</text>
+
+    <rect class="nav-on" x="12" y="136" width="224" height="36" rx="8"/>
+    <text class="ink" x="28" y="159" font-weight="600">Подпись PDF</text>
+    <text class="dim" x="28" y="196">Любой файл → .sig</text>
+    <text class="dim" x="28" y="232">Проверка</text>
+    <text class="dim" x="28" y="268">Журнал подписей</text>
+    <text class="dim" x="28" y="304">Сертификат</text>
+    <text class="dim" x="28" y="340">Настройки</text>
+    <text class="dim" x="28" y="376">Токен (PKCS#11)</text>
+  </g>
+
+  <!-- статус ключа -->
+  <rect class="card" x="12" y="404" width="224" height="96" rx="10"/>
+  <text class="ink" x="28" y="430" font-size="12" font-weight="700">КЛЮЧ</text>
+  <text class="dim" x="28" y="452" font-size="12">RSA 3072 · cert.pfx</text>
+  <text class="dim" x="28" y="472" font-size="12">до 12.12.2027</text>
+  <circle cx="34" cy="490" r="4" fill="#2ec27e"/>
+  <text class="dim" x="46" y="494" font-size="12">разблокирован · 15:00</text>
+
+  <!-- основная область -->
+  <text class="ink" x="280" y="92" font-size="22" font-weight="700">Подпись PDF</text>
+  <text class="dim" x="280" y="116" font-size="13">Документ подписывается вашим ключом; штамп и QR-код ставятся на выбранное место.</text>
+
+  <!-- карточка: файл -->
+  <rect class="card" x="280" y="140" width="808" height="104" rx="10"/>
+  <text class="ink" x="300" y="168" font-size="13" font-weight="700">ДОКУМЕНТ</text>
+  <rect x="300" y="182" width="560" height="40" rx="8" fill="#f6f5f4" stroke="#e0dcd7"/>
+  <text class="mono dim" x="316" y="207" font-size="13">C:\Документы\договор.pdf</text>
+  <rect class="accent" x="880" y="182" width="188" height="40" rx="8"/>
+  <text class="accent-ink" x="930" y="207" font-size="13" font-weight="600">Выбрать…</text>
+
+  <!-- карточка: параметры -->
+  <rect class="card" x="280" y="260" width="808" height="150" rx="10"/>
+  <text class="ink" x="300" y="288" font-size="13" font-weight="700">ПАРАМЕТРЫ ПОДПИСИ</text>
+  <g font-size="13">
+    <rect x="300" y="302" width="18" height="18" rx="4" fill="#3584e4"/>
+    <text class="ink" x="328" y="316">Видимая подпись со штампом</text>
+    <rect x="300" y="332" width="18" height="18" rx="4" fill="#ffffff" stroke="#b9b4ae"/>
+    <text class="ink" x="328" y="346">Невидимая подпись</text>
+    <rect x="560" y="302" width="18" height="18" rx="4" fill="#ffffff" stroke="#b9b4ae"/>
+    <text class="ink" x="588" y="316">Разрешить активное содержимое</text>
+    <text class="dim" x="588" y="336" font-size="12">(по умолчанию — отказ с предупреждением)</text>
+    <text class="ink" x="300" y="378" font-size="12">Уровень: PAdES B-B</text>
+    <text class="dim" x="470" y="378" font-size="12">Метка времени (TSA): не задана</text>
+  </g>
+
+  <!-- карточка: штамп -->
+  <rect class="card" x="280" y="430" width="808" height="196" rx="10"/>
+  <text class="ink" x="300" y="458" font-size="13" font-weight="700">ШТАМП</text>
+  <rect x="300" y="472" width="330" height="136" rx="8" fill="#fbfaf9" stroke="#e0dcd7"/>
+  <!-- эскиз страницы -->
+  <rect x="316" y="486" width="128" height="108" fill="#ffffff" stroke="#dcd8d3"/>
+  <g fill="#e6e2dd">
+    <rect x="326" y="496" width="108" height="5" rx="2"/>
+    <rect x="326" y="508" width="96" height="5" rx="2"/>
+    <rect x="326" y="520" width="104" height="5" rx="2"/>
+    <rect x="326" y="532" width="88" height="5" rx="2"/>
+  </g>
+  <rect class="accent" x="352" y="552" width="60" height="28" rx="3" opacity="0.85"/>
+  <text class="accent-ink" x="358" y="570" font-size="8">штамп + QR</text>
+  <text class="dim" x="316" y="608" font-size="11">положение — мышью на странице</text>
+
+  <g font-size="12">
+    <text class="ink" x="656" y="492" font-weight="600">Данные в штампе</text>
+    <text class="dim" x="656" y="512">☑ ФИО владельца</text>
+    <text class="dim" x="656" y="530">☑ Дата и время подписи</text>
+    <text class="dim" x="656" y="548">☑ Отпечаток сертификата</text>
+    <text class="dim" x="656" y="566">☑ QR-код со ссылкой на проверку</text>
+    <text class="dim" x="656" y="588">Цвет: ■ синий   Логотип: не задан</text>
+  </g>
+  <rect x="900" y="486" width="168" height="34" rx="8" fill="#f6f5f4" stroke="#d7d3cf"/>
+  <text class="dim" x="918" y="508" font-size="12">Конструктор штампа…</text>
+
+  <!-- кнопки -->
+  <rect class="accent" x="892" y="650" width="196" height="44" rx="10"/>
+  <text class="accent-ink" x="946" y="678" font-size="15" font-weight="600">Подписать</text>
+  <text class="dim" x="280" y="678" font-size="12">Журнал: 12 записей · цепочка цела</text>
+
+  <!-- нижняя строка -->
+  <rect x="0" y="748" width="1120" height="32" fill="#ebe8e4" rx="0"/>
+  <text class="dim" x="20" y="769" font-size="12">Схематичный макет интерфейса (не скриншот) · данные вымышлены</text>
+</svg>

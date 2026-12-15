@@ -908,9 +908,15 @@ fn cmd_sign(
     let result = if algo.eq_ignore_ascii_case("gost2012-256") {
         // ГОСТ-ключ лежит в cert_dir (gost_key.der/gost_cert.der); пароль нужен,
         // если ключ записан зашифрованным (EncryptedPrivateKeyInfo).
-        // С токеном ГОСТ пока не поддерживается: УНЭП-класс подписывает программно.
         if token.is_requested() {
-            eprintln!("ОШИБКА: --algo gost2012-256 с токеном (--token) пока не поддерживается");
+            // ГОСТ-подпись PDF идёт через pdf_signer, который считает дайджест
+            // SHA-2; ГОСТ-профиль PAdES там ещё не реализован. Молча подписать
+            // «чем получится» нельзя — говорим прямо, что делать.
+            eprintln!(
+                "ОШИБКА: подпись PDF ГОСТ-ключом с токена пока не поддерживается. \
+                 Отсоединённая подпись ГОСТ-ключом с токена — есть: \
+                 openesign sign-file <файл> --algo gost2012-256 --token <модуль> --key-label <метка>"
+            );
             return Err(2);
         }
         let pw = gost_key_password(cfg)?;
@@ -1152,15 +1158,33 @@ fn cmd_batch_files(cfg: &Config, folder: &Path, token: &TokenArgs) -> Result<u8,
 
 fn cmd_sign_file(cfg: &Config, input: &Path, algo: &str, token: &TokenArgs) -> Result<u8, u8> {
     let result = if algo.eq_ignore_ascii_case("gost2012-256") {
-        // ГОСТ-ключ лежит в cert_dir (gost_key.der/gost_cert.der); пароль нужен,
-        // если ключ записан зашифрованным (EncryptedPrivateKeyInfo).
-        // С токеном ГОСТ пока не поддерживается: УНЭП-класс подписывает программно.
+        // Два источника ГОСТ-ключа: файл в cert_dir (gost_key.der, возможно
+        // зашифрованный) или токен. ГОСТ-ключ на токене подписывает сам токен
+        // механизмом ТК 26, а результат проверяется по сертификату до того,
+        // как попадёт в `.sig`.
         if token.is_requested() {
-            eprintln!("ОШИБКА: --algo gost2012-256 с токеном (--token) пока не поддерживается");
-            return Err(2);
+            match token_session(token, "подписание")? {
+                Some(session) => {
+                    if session.key_kind() != openesign_core::pkcs11::TokenKeyKind::Gost256 {
+                        eprintln!(
+                            "ОШИБКА: на токене выбран ключ {}, а для --algo gost2012-256 нужен \
+                             ГОСТ Р 34.10-2012-256",
+                            session.key_kind()
+                        );
+                        return Err(2);
+                    }
+                    openesign_core::cms::sign_detached_external(cfg, input, &session)
+                }
+                // --token не указан — значит ключ из файла (см. ниже).
+                None => {
+                    let pw = gost_key_password(cfg)?;
+                    openesign_core::cms::sign_detached_gost(cfg, input, pw.as_deref())
+                }
+            }
+        } else {
+            let pw = gost_key_password(cfg)?;
+            openesign_core::cms::sign_detached_gost(cfg, input, pw.as_deref())
         }
-        let pw = gost_key_password(cfg)?;
-        openesign_core::cms::sign_detached_gost(cfg, input, pw.as_deref())
     } else {
         if !algo.eq_ignore_ascii_case("auto") {
             eprintln!("ОШИБКА: неизвестный алгоритм «{algo}». Доступно: auto, gost2012-256");

@@ -1,11 +1,20 @@
 # Изменения
 
-## Не выпущено
+## v0.1.5 — ворота линта в CI (2026-12-14)
 
-* **Ворота линта в CI:** новый workflow `Линт (fmt + clippy)` — `cargo fmt --check`
-  по нашим крейтам и `cargo clippy -D warnings` по workspace, плюс clippy по lib
-  vendored `pdf_signer`. Заодно код приведён к нулю предупреждений clippy и к
-  `rustfmt` (vendored-крейт намеренно не переформатируется).
+* **Новый workflow «Линт (fmt + clippy)».** `cargo fmt --check` по нашим крейтам
+  (включая GUI) и `cargo clippy --all-targets -D warnings` по workspace, плюс
+  clippy по lib vendored `pdf_signer`. Дешёвый job вместо ожидания минутной
+  Windows-сборки: ошибки вроде `E0063` в тестах ловятся за секунды.
+* **Код приведён к нулю предупреждений clippy и к `rustfmt`.** Механические
+  правки по `cargo clippy --fix`; `type CertEntry` в `pkcs11`, `if let` вместо
+  однорукавного `match`, `slice::from_ref` вместо `clone`, `unwrap_or_default`.
+  Где правка ухудшила бы читаемость (журнал `log()` с полным контекстом
+  события, отрисовка штампа, тесты с пошаговой настройкой `Config`) —
+  `#[allow]` с пояснением, а не «оптимизация» ради линтера.
+* **Vendored `pdf_signer` намеренно не переформатируется** — иначе локальные
+  патчи по `PATCHES.md` стало бы не отследить. Поэтому и в CI `fmt` идёт
+  списком пакетов, а не `--all`.
 
 ## v0.1.4 — ГОСТ-сертификат с полным именем владельца (2026-12-14)
 

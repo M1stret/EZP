@@ -1,6 +1,6 @@
 # Итоговый отчёт: Задача 1 (ГОСТ Р 34.10-2012) и Задача 2 (интероп Rust ↔ Python)
 
-Дата: 2026-12-14. Версия: **v0.1.4**. Ветка `main` = тег `v0.1.4`.
+Дата: 2026-12-14. Версия: **v0.1.5**. Ветка `main` = тег `v0.1.5`.
 
 Подробные отчёты: [`ZADACHA1_GOST.md`](ZADACHA1_GOST.md) (примитивы, PKIX/CMS, ветки
 `pdf_signer`, CLI) и [`ZADACHA2_INTEROP.md`](ZADACHA2_INTEROP.md) (стенд интеропа,
@@ -102,7 +102,7 @@
 
 Оба запускаются на `push` в `main`, на PR и (Windows) на теги `v*`.
 
-Релизы **v0.1.3** и **v0.1.4**: `ESign-portable-windows-x64.zip` (13.1 МБ: `ESign.exe`, `esign-cli.exe`,
+Релизы **v0.1.3–v0.1.5**: `ESign-portable-windows-x64.zip` (13.1 МБ: `ESign.exe`, `esign-cli.exe`,
 `portable.txt`, `README_PORTABLE.txt`) + `checksums.txt`; SHA-256 архива сверен вручную.
 
 ---

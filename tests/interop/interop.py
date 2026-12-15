@@ -207,7 +207,9 @@ def _gost_scalar_be(data_dir: Path) -> bytes:
     """
     der = (cert_dir(data_dir) / "gost_key.der").read_bytes()
     if der[-34:-32] != b"\x04\x20":
-        password = os.environ.get("OPENESIGN_KEY_PASSWORD", "")
+        password = os.environ.get("OPENESIGN_KEY_PASSWORD") or os.environ.get(
+            "ESIGN_KEY_PASSWORD", ""
+        )
         if not password:
             raise SystemExit(
                 "GOST_SIGN_FAIL: gost_key.der зашифрован, а OPENESIGN_KEY_PASSWORD не задан"

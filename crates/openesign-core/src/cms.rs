@@ -167,10 +167,23 @@ pub fn sign_detached_external(
 /// В отличие от RSA-пути здесь CMS со signed-атрибутами: так подпись совпадает
 /// с PDF-путём и проверяется теми же ОИДами (RFC 9215).
 pub fn sign_detached_gost(cfg: &Config, target: &Path, password: Option<&str>) -> Result<String> {
-    let signer = crate::gost::GostSigner::from_cert_dir(&cfg.cert_dir(), password)?;
+    sign_detached_gost_for(cfg, target, password, crate::gost::GostAlg::A256)
+}
+
+/// То же для выбранного профиля ГОСТ-ключа (256 или 512 бит).
+///
+/// Профиль влияет на хэш (Стрибог-256/512), OID подписи и длину подписи
+/// (64/128 байт); всё остальное — тот же CMS со signed-атрибутами.
+pub fn sign_detached_gost_for(
+    cfg: &Config,
+    target: &Path,
+    password: Option<&str>,
+    profile: crate::gost::GostAlg,
+) -> Result<String> {
+    let signer = crate::gost::GostSigner::from_cert_dir_for(&cfg.cert_dir(), profile, password)?;
     let data = std::fs::read(target)?;
     let sig_der = signer.detached_cms(&data)?;
-    write_sig_and_audit(cfg, target, &sig_der, "algo=gost2012-256")
+    write_sig_and_audit(cfg, target, &sig_der, &format!("algo={}", profile.label()))
 }
 
 /// Записать `<файл>.sig` и внести запись в журнал; возвращает SHA-256 подписи.
@@ -390,6 +403,7 @@ fn verify_cms_detached(data: &[u8], sig_der: &[u8], cfg: &Config) -> Result<Deta
     let data_digest: Vec<u8> = match digest_oid {
         ID_SHA_384 => Sha384::digest(data).to_vec(),
         crate::gost::OID_STREEBOG_256 => openesign_gost::streebog256(data).to_vec(),
+        crate::gost::OID_STREEBOG_512 => openesign_gost::streebog512(data).to_vec(),
         _ => Sha256::digest(data).to_vec(),
     };
 
@@ -477,6 +491,17 @@ fn verify_with_spki(
                     "неподдерживаемая кривая {other} (поддерживаются P-256 и P-384)"
                 ))),
             }
+        }
+        o if o == crate::gost::OID_GOST_PUBKEY_512 => {
+            // ГОСТ Р 34.10-2012-512: подпись 128 байт `BE(s)‖BE(r)`, дайджест —
+            // Стрибог-512 (RFC 9215 §2). Профиль берётся из OID ключа, поэтому
+            // 512-битная подпись не может быть проверена как 256-битная.
+            crate::gost::verify_spki_signature_for(
+                spki_der,
+                msg,
+                signature,
+                crate::gost::GostAlg::A512,
+            )
         }
         o if o == crate::gost::OID_GOST_PUBKEY_256 => {
             // ГОСТ Р 34.10-2012-256: подпись 64 байта `BE(s)‖BE(r)`, дайджест —

@@ -1242,7 +1242,7 @@ mod gost_detect_tests {
         let sig = openesign_gost::sign(
             &digest,
             &identity.secret,
-            crate::gost::curve(),
+            &openesign_gost::GOST_256_PARAM_SET_A,
             &mut rand::thread_rng(),
         );
         assert!(verify_gost_cert_signature(&identity.cert_der, data, &sig).expect("проверка"));
@@ -1254,7 +1254,7 @@ mod gost_detect_tests {
         let other_sig = openesign_gost::sign(
             &other_digest,
             &other.secret,
-            crate::gost::curve(),
+            &openesign_gost::GOST_256_PARAM_SET_A,
             &mut rand::thread_rng(),
         );
         assert!(

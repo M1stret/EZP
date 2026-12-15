@@ -165,3 +165,39 @@ jobs:
             exit 1
           fi
           echo 'Все три проверки эталонной реализацией пройдены'
+
+      # ГОСТ 2012-512 (PKIX + CMS). gost-engine 512-битные сертификаты/CMS пока
+      # не умеет, поэтому независимая проверка здесь — вторым арбитром:
+      # gostcrypto (Стрибог-512 и подпись 512) + asn1crypto (разбор DER).
+      # Наш код в проверке не участвует: байты разбираются сторонними парсерами.
+      - name: 'ГОСТ-512: независимая проверка сертификата и .sig (gostcrypto)'
+        run: |
+          set -euo pipefail
+          WORK="$(mktemp -d)"
+          export OPENESIGN_DATA_DIR="$WORK/data"
+          export OPENESIGN_KEY_PASSWORD='Interop-Gost-512-2026!'
+          mkdir -p "$OPENESIGN_DATA_DIR/cert"
+          printf '{"common_name": "Тест 512", "organization": "ООО Тест", "country": "RU", "valid_days": 365, "output_dir": "cert"}' \
+            > "$OPENESIGN_DATA_DIR/config.json"
+          target/release/openesign generate --algo gost2012-512
+          printf 'гост 512 независимая проверка\n' > "$WORK/doc512.txt"
+          target/release/openesign sign-file "$WORK/doc512.txt" --algo gost2012-512
+
+          # 1. Сертификат и CMS проверяются сторонней реализацией.
+          python3 tests/interop/check_gost512.py \
+            "$OPENESIGN_DATA_DIR/cert/gost512_cert.der" "$WORK/doc512.txt" "$WORK/doc512.txt.sig"
+
+          # 2. Своя же проверка на подменённых данных обязана провалиться —
+          #    иначе скрипт «всегда OK» и ничего не доказывает.
+          printf 'подмена\n' > "$WORK/doc512.txt"
+          if python3 tests/interop/check_gost512.py \
+               "$OPENESIGN_DATA_DIR/cert/gost512_cert.der" "$WORK/doc512.txt" "$WORK/doc512.txt.sig"; then
+            echo '[FAIL] подпись сошлась на подменённых данных'
+            exit 1
+          fi
+          echo '[ok] подмена данных ломает проверку — скрипт не «всегда OK»'
+
+          # 3. Ключ 512 пишется отдельным файлом и с правами 0600.
+          test "$(stat -c '%a' "$OPENESIGN_DATA_DIR/cert/gost512_key.der")" = "600"
+          openssl asn1parse -inform DER -in "$OPENESIGN_DATA_DIR/cert/gost512_key.der" -i \
+            | grep -E 'PBES2|PBKDF2|aes-256-cbc'

@@ -47,7 +47,7 @@ struct Cli {
 enum Commands {
     /// Создать ключ и сертификат (старый архивируется)
     Generate {
-        /// Алгоритм ключа: rsa (как раньше) или gost2012-256 (ГОСТ Р 34.10-2012-256 + Стрибог-256, УНЭП)
+        /// Алгоритм ключа: rsa, gost2012-256 или gost2012-512 (ГОСТ Р 34.10-2012 + Стрибог, УНЭП)
         #[arg(long, default_value = "rsa")]
         algo: String,
     },
@@ -60,7 +60,7 @@ enum Commands {
         invisible: bool,
         #[arg(long)]
         allow_active: bool,
-        /// Алгоритм ключа: auto (как раньше: PKCS#12/токен) или gost2012-256
+        /// Алгоритм ключа: auto (как раньше: PKCS#12/токен), gost2012-256 или gost2012-512
         #[arg(long, default_value = "auto")]
         algo: String,
         #[command(flatten)]
@@ -85,7 +85,7 @@ enum Commands {
     /// Отсоединённая подпись любого файла → <файл>.sig
     SignFile {
         input: PathBuf,
-        /// Алгоритм ключа: auto (как раньше: PKCS#12/токен) или gost2012-256
+        /// Алгоритм ключа: auto (как раньше: PKCS#12/токен), gost2012-256 или gost2012-512
         #[arg(long, default_value = "auto")]
         algo: String,
         #[command(flatten)]
@@ -614,7 +614,15 @@ fn esign_env(new: &str, old: &str) -> Option<std::ffi::OsString> {
 /// Ключи, созданные до появления шифрования (открытый PKCS#8), читаются без
 /// пароля — иначе подпись просила бы пароль, которого нет.
 fn gost_key_password(cfg: &Config) -> Result<Option<String>, u8> {
-    let key_path = cfg.cert_dir().join("gost_key.der");
+    gost_key_password_for(cfg, openesign_core::gost::GostAlg::A256)
+}
+
+/// То же для выбранного профиля: у 512-битного ключа свой файл.
+fn gost_key_password_for(
+    cfg: &Config,
+    profile: openesign_core::gost::GostAlg,
+) -> Result<Option<String>, u8> {
+    let key_path = cfg.cert_dir().join(profile.key_file());
     let encrypted = std::fs::read(&key_path)
         .map(|b| openesign_core::gost::is_encrypted_pkcs8(&b))
         .unwrap_or(false);
@@ -757,11 +765,13 @@ fn token_session(
 }
 
 fn cmd_generate(cfg: &Config, algo: &str) -> Result<u8, u8> {
-    if algo.eq_ignore_ascii_case("gost2012-256") {
-        return cmd_generate_gost(cfg);
+    if let Some(profile) = openesign_core::gost::GostAlg::from_label(algo) {
+        return cmd_generate_gost(cfg, profile);
     }
     if !algo.eq_ignore_ascii_case("rsa") {
-        eprintln!("ОШИБКА: неизвестный алгоритм «{algo}». Доступно: rsa, gost2012-256");
+        eprintln!(
+            "ОШИБКА: неизвестный алгоритм «{algo}». Доступно: rsa, gost2012-256, gost2012-512"
+        );
         return Err(2);
     }
     println!("Пароль задаётся один раз при создании ключа и НЕ сохраняется в файлах.");
@@ -807,7 +817,7 @@ fn non_empty(v: &str) -> Option<String> {
 /// Пароль не запрашивается: ключ УНЭП-класса хранится в файле `gost_key.der`
 /// (PKCS#8) и защищается правами доступа каталога, а не паролем. Это осознанное
 /// ограничение УНЭП; для УКЭП нужен сертифицированный носитель (PKCS#11).
-fn cmd_generate_gost(cfg: &Config) -> Result<u8, u8> {
+fn cmd_generate_gost(cfg: &Config, profile: openesign_core::gost::GostAlg) -> Result<u8, u8> {
     use openesign_core::gost::{self, SelfSignedParams};
 
     if cfg.common_name.trim().is_empty() {
@@ -832,7 +842,7 @@ fn cmd_generate_gost(cfg: &Config) -> Result<u8, u8> {
         unit: non_empty(&cfg.unit),
     };
 
-    let identity = gost::generate_identity(&params).map_err(|e| {
+    let identity = gost::generate_identity_for(&params, profile).map_err(|e| {
         eprintln!("ОШИБКА: {e}");
         1u8
     })?;
@@ -845,17 +855,20 @@ fn cmd_generate_gost(cfg: &Config) -> Result<u8, u8> {
         }
     } else {
         println!("! ВНИМАНИЕ: ГОСТ-ключ будет создан БЕЗ пароля (открытый PKCS#8).");
-        println!("  Любой, кто получит файл gost_key.der, сможет подписывать от вашего имени.");
+        println!(
+            "  Любой, кто получит файл {}, сможет подписывать от вашего имени.",
+            profile.key_file()
+        );
     }
 
     let dir = cfg.cert_dir();
-    let (key_path, cert_path) = gost::save_identity_with_password(&dir, &identity, pw.as_deref())
+    let (key_path, cert_path) = gost::save_identity_for(&dir, &identity, profile, pw.as_deref())
         .map_err(|e| {
-        eprintln!("ОШИБКА: {e}");
-        1u8
-    })?;
+            eprintln!("ОШИБКА: {e}");
+            1u8
+        })?;
 
-    let self_ok = gost::verify_self_signed(&identity.cert_der).map_err(|e| {
+    let self_ok = gost::verify_self_signed_for(&identity.cert_der, profile).map_err(|e| {
         eprintln!("ОШИБКА: {e}");
         1u8
     })?;
@@ -864,7 +877,13 @@ fn cmd_generate_gost(cfg: &Config) -> Result<u8, u8> {
         return Err(1);
     }
 
-    println!("\n=== Готово (ГОСТ Р 34.10-2012-256, УНЭП) ===");
+    println!(
+        "\n=== Готово (ГОСТ Р 34.10-2012, {}, УНЭП) ===",
+        match profile {
+            gost::GostAlg::A256 => "256 бит",
+            gost::GostAlg::A512 => "512 бит",
+        }
+    );
     println!(
         "Ключ (PKCS#8)  : {}{}",
         key_path.display(),
@@ -881,10 +900,24 @@ fn cmd_generate_gost(cfg: &Config) -> Result<u8, u8> {
     println!("Корень доверия : {}", dir.join("cert.pem").display());
     println!("Владелец (CN)  : {}", cfg.common_name);
     println!("Срок действия  : {} дней", cfg.valid_days);
-    println!("Хэш            : Стрибог-256 (1.2.643.7.1.1.2.2)");
-    println!("Подпись        : 1.2.643.7.1.1.3.2 (параметры опущены, RFC 9215)");
+    println!(
+        "Хэш            : Стрибог-{} ({})",
+        if profile == gost::GostAlg::A512 {
+            512
+        } else {
+            256
+        },
+        profile.digest_oid()
+    );
+    println!(
+        "Подпись        : {} (параметры опущены, RFC 9215)",
+        profile.sig_oid()
+    );
     println!("\n! Это УНЭП-класс (программный ключ), не УКЭП.");
-    println!("! gost_key.der — ваша подпись, никому не передавайте.");
+    println!(
+        "! {} — ваша подпись, никому не передавайте.",
+        profile.key_file()
+    );
     Ok(0)
 }
 
@@ -905,7 +938,17 @@ fn cmd_sign(
     } else {
         PathBuf::from(output)
     };
-    let result = if algo.eq_ignore_ascii_case("gost2012-256") {
+    let result = if let Some(profile) = openesign_core::gost::GostAlg::from_label(algo) {
+        if profile != openesign_core::gost::GostAlg::A256 {
+            // ГОСТ-512 в PDF пока не поддержан: подпись CMS собирает vendored
+            // pdf_signer, где профиль 512-бит не реализован. Врать «подписано»
+            // нельзя — говорим прямо и подсказываем рабочий путь.
+            eprintln!(
+                "ОШИБКА: подпись PDF ключом ГОСТ 2012-512 пока не поддерживается — \
+                 используйте sign-file (отсоединённая CMS .sig) или ключ gost2012-256"
+            );
+            return Err(2);
+        }
         // ГОСТ-ключ лежит в cert_dir (gost_key.der/gost_cert.der); пароль нужен,
         // если ключ записан зашифрованным (EncryptedPrivateKeyInfo).
         if token.is_requested() {
@@ -923,7 +966,9 @@ fn cmd_sign(
         openesign_pdf::sign_one_gost(input, &dst, cfg, pw.as_deref(), invisible, allow_active)
     } else {
         if !algo.eq_ignore_ascii_case("auto") {
-            eprintln!("ОШИБКА: неизвестный алгоритм «{algo}». Доступно: auto, gost2012-256");
+            eprintln!(
+                "ОШИБКА: неизвестный алгоритм «{algo}». Доступно: auto, gost2012-256, gost2012-512"
+            );
             return Err(2);
         }
         let token_session = token_session(token, "подписание")?;
@@ -1157,11 +1202,18 @@ fn cmd_batch_files(cfg: &Config, folder: &Path, token: &TokenArgs) -> Result<u8,
 }
 
 fn cmd_sign_file(cfg: &Config, input: &Path, algo: &str, token: &TokenArgs) -> Result<u8, u8> {
-    let result = if algo.eq_ignore_ascii_case("gost2012-256") {
-        // Два источника ГОСТ-ключа: файл в cert_dir (gost_key.der, возможно
-        // зашифрованный) или токен. ГОСТ-ключ на токене подписывает сам токен
-        // механизмом ТК 26, а результат проверяется по сертификату до того,
-        // как попадёт в `.sig`.
+    let result = if let Some(profile) = openesign_core::gost::GostAlg::from_label(algo) {
+        // Два источника ГОСТ-ключа: файл в cert_dir (gost_key.der /
+        // gost512_key.der, возможно зашифрованный) или токен. ГОСТ-ключ на
+        // токене подписывает сам токен механизмом ТК 26, а результат
+        // проверяется по сертификату до того, как попадёт в `.sig`.
+        if token.is_requested() && profile != openesign_core::gost::GostAlg::A256 {
+            eprintln!(
+                "ОШИБКА: ГОСТ 2012-512 на токене пока не поддерживается (нужен механизм \
+                 CKM_GOSTR3410_WITH_GOSTR3411_2012_512); используйте файловый ключ"
+            );
+            return Err(2);
+        }
         if token.is_requested() {
             match token_session(token, "подписание")? {
                 Some(session) => {
@@ -1177,17 +1229,19 @@ fn cmd_sign_file(cfg: &Config, input: &Path, algo: &str, token: &TokenArgs) -> R
                 }
                 // --token не указан — значит ключ из файла (см. ниже).
                 None => {
-                    let pw = gost_key_password(cfg)?;
-                    openesign_core::cms::sign_detached_gost(cfg, input, pw.as_deref())
+                    let pw = gost_key_password_for(cfg, profile)?;
+                    openesign_core::cms::sign_detached_gost_for(cfg, input, pw.as_deref(), profile)
                 }
             }
         } else {
-            let pw = gost_key_password(cfg)?;
-            openesign_core::cms::sign_detached_gost(cfg, input, pw.as_deref())
+            let pw = gost_key_password_for(cfg, profile)?;
+            openesign_core::cms::sign_detached_gost_for(cfg, input, pw.as_deref(), profile)
         }
     } else {
         if !algo.eq_ignore_ascii_case("auto") {
-            eprintln!("ОШИБКА: неизвестный алгоритм «{algo}». Доступно: auto, gost2012-256");
+            eprintln!(
+                "ОШИБКА: неизвестный алгоритм «{algo}». Доступно: auto, gost2012-256, gost2012-512"
+            );
             return Err(2);
         }
         let token_session = token_session(token, "подписание")?;

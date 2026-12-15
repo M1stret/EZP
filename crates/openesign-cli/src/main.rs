@@ -33,7 +33,11 @@ use clap::{Parser, Subcommand};
 use openesign_core::config::Config;
 
 #[derive(Parser)]
-#[command(name = "openesign", version, about = "OpenESign — личная электронная подпись (Rust)")]
+#[command(
+    name = "openesign",
+    version,
+    about = "OpenESign — личная электронная подпись (Rust)"
+)]
 struct Cli {
     #[command(subcommand)]
     command: Commands,

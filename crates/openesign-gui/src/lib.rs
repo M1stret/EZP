@@ -564,7 +564,8 @@ async fn sign_pdf_token(
     };
     tauri::async_runtime::spawn_blocking(move || {
         let token = open_token_session(&cfg, pin)?;
-        openesign_pdf::sign_one_external(&src, &dst, &cfg, &token, invisible, allow_active).map_err(err)
+        openesign_pdf::sign_one_external(&src, &dst, &cfg, &token, invisible, allow_active)
+            .map_err(err)
     })
     .await
     .map_err(err)?
@@ -580,7 +581,8 @@ async fn sign_file_token(
     let target = std::path::PathBuf::from(&path);
     let (sig_path, hash) = tauri::async_runtime::spawn_blocking(move || {
         let token = open_token_session(&cfg, pin)?;
-        let hash = openesign_core::cms::sign_detached_external(&cfg, &target, &token).map_err(err)?;
+        let hash =
+            openesign_core::cms::sign_detached_external(&cfg, &target, &token).map_err(err)?;
         let sig = target.with_file_name(format!(
             "{}.sig",
             target.file_name().unwrap_or_default().to_string_lossy()

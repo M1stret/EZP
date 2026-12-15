@@ -22,7 +22,8 @@ der = { version = "0.7", features = ["pem"] }
 const-oid = "0.9"
 spki = "0.7"
 rsa = "0.9"
-pkcs8 = { version = "0.10", features = ["pem"] }
+pkcs8 = { version = "0.10", features = ["pem", "encryption"] }
+pkcs5 = { version = "0.7", features = ["pbes2", "alloc"] }
 rand = "0.8"
 signature = "2"
 cms = { version = "0.2", features = ["builder"] }

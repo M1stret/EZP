@@ -55,8 +55,8 @@ fn sign_and_verify_pdf_with_gost_key() {
     assert!(src.exists(), "нет тестового PDF: {}", src.display());
     let dst = dir.join("demo_signed_gost.pdf");
 
-    let result =
-        esign_pdf::sign_one_gost(&src, &dst, &cfg, true, false).expect("подпись PDF ГОСТ-ключом");
+    let result = esign_pdf::sign_one_gost(&src, &dst, &cfg, None, true, false)
+        .expect("подпись PDF ГОСТ-ключом");
     assert!(dst.exists(), "подписанный файл не создан");
     assert_eq!(result.pades, "B-B");
     assert!(result.invisible, "ожидалась невидимая подпись");
@@ -107,7 +107,7 @@ fn tampered_gost_pdf_is_reported_broken() {
 
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/interop/demo.pdf");
     let dst = dir.join("tampered_gost.pdf");
-    esign_pdf::sign_one_gost(&src, &dst, &cfg, true, false).expect("подпись");
+    esign_pdf::sign_one_gost(&src, &dst, &cfg, None, true, false).expect("подпись");
 
     // Портим байт в середине файла (вне зоны подписи — подпись покрывает
     // байтовый диапазон, поэтому изменение содержимого ломает проверку).

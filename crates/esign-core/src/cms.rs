@@ -136,8 +136,8 @@ pub fn sign_detached_external(
 /// `esign generate --algo gost2012-256` (`gost_key.der` + `gost_cert.der`).
 /// В отличие от RSA-пути здесь CMS со signed-атрибутами: так подпись совпадает
 /// с PDF-путём и проверяется теми же ОИДами (RFC 9215).
-pub fn sign_detached_gost(cfg: &Config, target: &Path) -> Result<String> {
-    let signer = crate::gost::GostSigner::from_cert_dir(&cfg.cert_dir())?;
+pub fn sign_detached_gost(cfg: &Config, target: &Path, password: Option<&str>) -> Result<String> {
+    let signer = crate::gost::GostSigner::from_cert_dir(&cfg.cert_dir(), password)?;
     let data = std::fs::read(target)?;
     let sig_der = signer.detached_cms(&data)?;
     write_sig_and_audit(cfg, target, &sig_der, "algo=gost2012-256")

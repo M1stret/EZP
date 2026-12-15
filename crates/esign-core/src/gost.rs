@@ -12,6 +12,7 @@
 //! | SPKI, subjectPublicKey | BIT STRING → DER OCTET STRING(64) = `LE(x)‖LE(y)` | RFC 9215 §4.3 |
 //! | PKCS#8, version | `v1(0)` на проводе — `publicKey` не пишем | RFC 9548 §5.3 / RFC 5958 |
 //! | PKCS#8, privateKey | OCTET STRING, 32 байта `LE(скаляр)`, без внутренней обёртки | RFC 9548 §5.3 |
+//! | PKCS#8, шифрование | `EncryptedPrivateKeyInfo`, PBES2: PBKDF2-HMAC-SHA256 + AES-256-CBC | RFC 5958 §2, RFC 8018 §6 |
 //! | подпись | OCTET STRING(64) = `BE(s)‖BE(r)` | RFC 9215 §2 |
 //! | CMS digest | Стрибог-256 `1.2.643.7.1.1.2.2`, params опущены | RFC 9215 §3 |
 //! | CMS signature | `1.2.643.7.1.1.3.2`, params опущены | RFC 9215 §2 |
@@ -23,7 +24,16 @@
 //!   RFC 5280 они необязательны, а корректный SKI требует SHA-1, которого в
 //!   зависимостях `esign-core` нет (осознанно не тянем лишний хэш ради поля,
 //!   которое никем не проверяется в УНЭП-сценарии);
-//! * ключ — программный (УНЭП), не УКЭП: см. док [`gost2012`].
+//! * ключ — программный (УНЭП), не УКЭП: см. док [`gost2012`];
+//!
+//! ## Пароль на ГОСТ-ключ
+//!
+//! `gost_key.der` пишется в двух видах: открытым PKCS#8 (старые установки,
+//! ключ без пароля) и зашифрованным `EncryptedPrivateKeyInfo` — PBES2 с
+//! PBKDF2-HMAC-SHA256 и AES-256-CBC, столько же итераций, сколько у RSA-пути
+//! ([`crate::certgen::KDF_ROUNDS`]). Формат определяет сам файл, поэтому оба
+//! вида читаются одной функцией [`parse_pkcs8_file`], а CLI не нужно
+//! запоминать, зашифрован ключ или нет.
 
 use std::path::Path;
 use std::time::Duration;
@@ -477,6 +487,86 @@ pub fn generate_identity(params: &SelfSignedParams) -> Result<GostIdentity> {
     })
 }
 
+// ---------------------------------------------------------------------------
+// Зашифрованный PKCS#8 (пароль на ключ)
+// ---------------------------------------------------------------------------
+
+/// Итерации PBKDF2 для ГОСТ-ключа — те же, что у RSA-пути.
+pub const KEY_KDF_ROUNDS: u32 = crate::certgen::KDF_ROUNDS;
+
+/// Длина соли PBKDF2 и IV AES-CBC (по 128 бит — размер блока AES).
+const SALT_LEN: usize = 16;
+
+/// Зашифровать PKCS#8 паролем: `EncryptedPrivateKeyInfo` с PBES2
+/// (PBKDF2-HMAC-SHA256 + AES-256-CBC), как у `cert.pfx` в RSA-пути.
+pub fn encrypt_pkcs8(plain_der: &[u8], password: &str) -> Result<Vec<u8>> {
+    use rand::RngCore;
+
+    let pki = pkcs8::PrivateKeyInfo::from_der(plain_der).map_err(|e| cert_err("PKCS#8", e))?;
+
+    let mut salt = [0u8; SALT_LEN];
+    let mut iv = [0u8; SALT_LEN];
+    rand::thread_rng().fill_bytes(&mut salt);
+    rand::thread_rng().fill_bytes(&mut iv);
+
+    let params = pkcs5::pbes2::Parameters::pbkdf2_sha256_aes256cbc(KEY_KDF_ROUNDS, &salt, &iv)
+        .map_err(|e| cert_err("PBES2", e))?;
+    let doc = pki
+        .encrypt_with_params(params, password)
+        .map_err(|e| cert_err("шифрование ключа", e))?;
+    Ok(doc.as_bytes().to_vec())
+}
+
+/// Зашифрован ли файл ключа (`EncryptedPrivateKeyInfo`)?
+///
+/// Открытый `PrivateKeyInfo` и `EncryptedPrivateKeyInfo` различаются первым
+/// элементом SEQUENCE: там `INTEGER` (version) либо `SEQUENCE` (алгоритм
+/// шифрования), так что разбор однозначен.
+pub fn is_encrypted_pkcs8(bytes: &[u8]) -> bool {
+    pkcs8::EncryptedPrivateKeyInfo::from_der(bytes).is_ok()
+}
+
+/// Расшифровать PKCS#8; неверный пароль — [`CoreError::BadPassword`].
+pub fn decrypt_pkcs8(enc_der: &[u8], password: &str) -> Result<Vec<u8>> {
+    let enc = pkcs8::EncryptedPrivateKeyInfo::from_der(enc_der)
+        .map_err(|e| cert_err("зашифрованный PKCS#8", e))?;
+    // `decrypt` возвращает `SecretDocument`, который зануляется при дропе.
+    let doc = enc.decrypt(password).map_err(|_| CoreError::BadPassword)?;
+    Ok(doc.as_bytes().to_vec())
+}
+
+/// Разобрать файл ключа в любом из двух видов: открытый или зашифрованный.
+///
+/// Для зашифрованного нужен пароль; если его нет — явная ошибка, а не «ключ
+/// не читается»: пользователю важно понимать, что дело в пароле.
+pub fn parse_pkcs8_file(bytes: &[u8], password: Option<&str>) -> Result<SecretKey> {
+    if !is_encrypted_pkcs8(bytes) {
+        return parse_pkcs8(bytes);
+    }
+    let pw = password.filter(|p| !p.is_empty()).ok_or_else(|| {
+        CoreError::Sign(
+            "ключ зашифрован паролем: задайте ESIGN_KEY_PASSWORD или введите пароль".to_string(),
+        )
+    })?;
+    let plain = decrypt_pkcs8(bytes, pw)?;
+    parse_pkcs8(&plain)
+}
+
+/// Записать закрытый ключ: на Unix — права 0600 (каталог может быть общим).
+fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
+    use std::io::Write;
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut file = opts.open(path)?;
+    file.write_all(bytes)?;
+    Ok(())
+}
+
 /// PEM-обёртка сертификата — то же, что RSA-путь кладёт в `cert/cert.pem`.
 ///
 /// Проверка (`esign_pdf::check_pdf` → `trust::trusted_certificates`) считает
@@ -493,17 +583,36 @@ pub fn cert_pem(cert_der: &[u8]) -> String {
 /// DER: PEM для закрытого ГОСТ-ключа в проекте не используется. PEM сертификата
 /// нужен, чтобы проверка видела свой сертификат корнем доверия — так же устроен
 /// путь RSA (`certgen::generate_certificate` → `cert.pem`).
-pub fn save_identity(
+///
+/// `password` — как в RSA-пути: `Some(непустой)` → ключ пишется зашифрованным
+/// (`EncryptedPrivateKeyInfo`), `None`/пустой → открытым PKCS#8. На Unix файл
+/// ключа в обоих случаях создаётся с правами 0600.
+pub fn save_identity_with_password(
     dir: &std::path::Path,
     id: &GostIdentity,
+    password: Option<&str>,
 ) -> Result<(std::path::PathBuf, std::path::PathBuf)> {
     std::fs::create_dir_all(dir)?;
     let key_path = dir.join("gost_key.der");
     let cert_path = dir.join("gost_cert.der");
-    std::fs::write(&key_path, pkcs8_der(&id.secret)?)?;
+
+    let plain = pkcs8_der(&id.secret)?;
+    let key_der = match password.filter(|p| !p.is_empty()) {
+        Some(pw) => encrypt_pkcs8(&plain, pw)?,
+        None => plain,
+    };
+    write_private(&key_path, &key_der)?;
     std::fs::write(&cert_path, &id.cert_der)?;
     std::fs::write(dir.join("cert.pem"), cert_pem(&id.cert_der))?;
     Ok((key_path, cert_path))
+}
+
+/// То же без пароля: открытый PKCS#8 (совместимость и тесты).
+pub fn save_identity(
+    dir: &std::path::Path,
+    id: &GostIdentity,
+) -> Result<(std::path::PathBuf, std::path::PathBuf)> {
+    save_identity_with_password(dir, id, None)
 }
 
 /// ГОСТ-ключ, пригодный для «внешнего подписанта» PDF.
@@ -532,11 +641,11 @@ impl GostSigner {
         }
     }
 
-    /// Из файлов: ключ — PKCS#8 DER, сертификат — X.509 DER.
-    pub fn from_files(key_path: &Path, cert_path: &Path) -> Result<Self> {
+    /// Из файлов: ключ — PKCS#8 DER (открытый или зашифрованный), сертификат — X.509 DER.
+    pub fn from_files(key_path: &Path, cert_path: &Path, password: Option<&str>) -> Result<Self> {
         let key_der = std::fs::read(key_path)?;
         let cert_der = std::fs::read(cert_path)?;
-        let secret = parse_pkcs8(&key_der)?;
+        let secret = parse_pkcs8_file(&key_der, password)?;
         // Сертификат обязан разбираться и содержать наш профиль ключа.
         let pk = cert_public_key(&cert_der)?;
         if pk.to_octets_le() != secret.public_key(curve()).to_octets_le() {
@@ -551,9 +660,13 @@ impl GostSigner {
     }
 
     /// Из каталога, куда пишет `esign generate --algo gost2012-256`
-    /// (`gost_key.der` + `gost_cert.der`).
-    pub fn from_cert_dir(dir: &Path) -> Result<Self> {
-        Self::from_files(&dir.join("gost_key.der"), &dir.join("gost_cert.der"))
+    /// (`gost_key.der` + `gost_cert.der`). `password` — если ключ зашифрован.
+    pub fn from_cert_dir(dir: &Path, password: Option<&str>) -> Result<Self> {
+        Self::from_files(
+            &dir.join("gost_key.der"),
+            &dir.join("gost_cert.der"),
+            password,
+        )
     }
 
     /// DER-цепочка: лист первым.
@@ -953,7 +1066,7 @@ mod tests {
         assert_eq!(ders[0], id.cert_der, "PEM и DER — один и тот же сертификат");
 
         // Обратное чтение — ровно то, что делает `esign sign --algo gost2012-256`.
-        let signer = GostSigner::from_cert_dir(&dir).expect("подписант из файлов");
+        let signer = GostSigner::from_cert_dir(&dir, None).expect("подписант из файлов");
         assert_eq!(
             signer.certificate_ders(),
             std::slice::from_ref(&id.cert_der)
@@ -964,9 +1077,105 @@ mod tests {
         let other = identity("Чужой");
         std::fs::write(dir.join("gost_cert.der"), &other.cert_der).expect("подмена");
         assert!(
-            GostSigner::from_cert_dir(&dir).is_err(),
+            GostSigner::from_cert_dir(&dir, None).is_err(),
             "чужой сертификат рядом с ключом не должен приниматься"
         );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Соль/IV случайны, поэтому шифрование одного и того же ключа дважды даёт
+    /// разные файлы — это проверяем отдельно от самого roundtrip.
+    #[test]
+    fn encrypted_pkcs8_roundtrip_and_wrong_password() {
+        let sk = identity("Тест пароля").secret;
+        let plain = pkcs8_der(&sk).expect("PKCS#8");
+
+        assert!(
+            !is_encrypted_pkcs8(&plain),
+            "открытый PKCS#8 не должен считаться зашифрованным"
+        );
+
+        let enc = encrypt_pkcs8(&plain, "Пароль-1").expect("шифрование");
+        assert!(
+            is_encrypted_pkcs8(&enc),
+            "файл должен распознаваться как зашифрованный"
+        );
+        assert_ne!(enc, plain);
+
+        // Скаляр не должен лежать в файле открытым текстом.
+        let scalar = sk.to_le_bytes();
+        assert!(
+            !enc.windows(scalar.len()).any(|w| w == scalar),
+            "LE-скаляр виден в зашифрованном файле"
+        );
+
+        // Верный пароль → тот же ключ.
+        let back = decrypt_pkcs8(&enc, "Пароль-1").expect("расшифровка");
+        assert_eq!(back, plain);
+        let restored =
+            parse_pkcs8_file(&enc, Some("Пароль-1")).expect("ключ из зашифрованного файла");
+        assert_eq!(restored.to_le_bytes(), scalar);
+
+        // Неверный пароль → BadPassword (CLI превращает его в код 4).
+        assert!(
+            matches!(decrypt_pkcs8(&enc, "Пароль-2"), Err(CoreError::BadPassword)),
+            "неверный пароль должен давать BadPassword"
+        );
+
+        // Пароля нет вовсе → не «нечитаемый файл», а понятное требование пароля.
+        let err = parse_pkcs8_file(&enc, None).expect_err("без пароля ключ не читается");
+        assert!(
+            matches!(&err, CoreError::Sign(m) if m.contains("зашифрован паролем")),
+            "ожидалось сообщение про пароль, получено: {err}"
+        );
+
+        // Две шифровки одного ключа различаются (случайные соль и IV).
+        let enc2 = encrypt_pkcs8(&plain, "Пароль-1").expect("шифрование");
+        assert_ne!(enc, enc2, "соль/IV должны быть случайными");
+    }
+
+    #[test]
+    fn encrypted_key_on_disk() {
+        let id = identity("Тест файла ключа");
+        let dir = std::env::temp_dir().join(format!("ezp-gost-enc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let (key_path, _) =
+            save_identity_with_password(&dir, &id, Some("секрет")).expect("файлы идентичности");
+        let bytes = std::fs::read(&key_path).expect("gost_key.der");
+        assert!(
+            is_encrypted_pkcs8(&bytes),
+            "ключ на диске должен быть зашифрован"
+        );
+
+        // Чтение — как у CLI: пароль передаётся из SecretHolder.
+        let signer = GostSigner::from_cert_dir(&dir, Some("секрет")).expect("подписант");
+        assert_eq!(signer.sign_attrs(b"\x31\x00").len(), SIGNATURE_LEN);
+
+        // Без пароля и с неверным паролем — отказ.
+        assert!(
+            GostSigner::from_cert_dir(&dir, None).is_err(),
+            "без пароля ключ не читается"
+        );
+        assert!(
+            matches!(
+                GostSigner::from_cert_dir(&dir, Some("другой")).err(),
+                Some(CoreError::BadPassword)
+            ),
+            "неверный пароль должен давать BadPassword"
+        );
+
+        // На Unix файл ключа закрыт от других пользователей.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&key_path)
+                .expect("метаданные")
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o777, 0o600, "права на ключ должны быть 0600");
+        }
 
         let _ = std::fs::remove_dir_all(&dir);
     }

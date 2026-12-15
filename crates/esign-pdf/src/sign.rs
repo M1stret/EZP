@@ -136,22 +136,28 @@ pub fn sign_one_external(
 /// Подписать `src` → `dst` ГОСТ-ключом (ГОСТ Р 34.10-2012-256 + Стрибог-256).
 ///
 /// Ключ и сертификат берутся из `cfg.cert_dir()` (`gost_key.der`, `gost_cert.der`) —
-/// их создаёт `esign generate --algo gost2012-256`. Криптография — УНЭП-класса:
-/// ключ программный, паролем не защищён.
+/// их создаёт `esign generate --algo gost2012-256`. `password` — пароль ключа
+/// (из `SecretHolder`), `None` для ключа без пароля.
 pub fn sign_one_gost(
     src: &Path,
     dst: &Path,
     cfg: &Config,
+    password: Option<&str>,
     invisible: bool,
     allow_active: bool,
 ) -> Result<SignResult> {
     let dir = cfg.cert_dir();
-    let signer = esign_core::gost::GostSigner::from_cert_dir(&dir).map_err(|e| {
-        PdfError::Sign(format!(
-            "ГОСТ-ключ ({}): {e} — сначала: esign generate --algo gost2012-256",
-            dir.display()
-        ))
-    })?;
+    let signer =
+        esign_core::gost::GostSigner::from_cert_dir(&dir, password).map_err(|e| match e {
+            // Неверный пароль должен доехать до CLI отдельным кодом возврата (4).
+            esign_core::CoreError::BadPassword => {
+                PdfError::Core(esign_core::CoreError::BadPassword)
+            }
+            e => PdfError::Sign(format!(
+                "ГОСТ-ключ ({}): {e} — сначала: esign generate --algo gost2012-256",
+                dir.display()
+            )),
+        })?;
     sign_one_impl(
         src,
         dst,

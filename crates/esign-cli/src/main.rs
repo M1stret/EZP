@@ -587,6 +587,21 @@ fn tcp_reachable(url: &str) -> Result<bool, String> {
 }
 
 /// Пароль ключа: env → stdin (не tty) → интерактивный ввод без эха.
+/// Пароль ГОСТ-ключа: спрашиваем, только если файл действительно зашифрован.
+///
+/// Ключи, созданные до появления шифрования (открытый PKCS#8), читаются без
+/// пароля — иначе подпись просила бы пароль, которого нет.
+fn gost_key_password(cfg: &Config) -> Result<Option<String>, u8> {
+    let key_path = cfg.cert_dir().join("gost_key.der");
+    let encrypted = std::fs::read(&key_path)
+        .map(|b| esign_core::gost::is_encrypted_pkcs8(&b))
+        .unwrap_or(false);
+    if !encrypted {
+        return Ok(None);
+    }
+    key_password("ГОСТ-ключ")
+}
+
 fn key_password(purpose: &str) -> Result<Option<String>, u8> {
     if let Ok(env) = std::env::var("ESIGN_KEY_PASSWORD") {
         if env.is_empty() {
@@ -791,8 +806,20 @@ fn cmd_generate_gost(cfg: &Config) -> Result<u8, u8> {
         1u8
     })?;
 
+    println!("Пароль задаётся один раз при создании ключа и НЕ сохраняется в файлах.");
+    let pw = key_password("создание ГОСТ-ключа")?;
+    if let Some(ref p) = pw {
+        for w in esign_core::certgen::check_password_strength(p) {
+            println!("! Слабый пароль: {w}");
+        }
+    } else {
+        println!("! ВНИМАНИЕ: ГОСТ-ключ будет создан БЕЗ пароля (открытый PKCS#8).");
+        println!("  Любой, кто получит файл gost_key.der, сможет подписывать от вашего имени.");
+    }
+
     let dir = cfg.cert_dir();
-    let (key_path, cert_path) = gost::save_identity(&dir, &identity).map_err(|e| {
+    let (key_path, cert_path) = gost::save_identity_with_password(&dir, &identity, pw.as_deref())
+        .map_err(|e| {
         eprintln!("ОШИБКА: {e}");
         1u8
     })?;
@@ -807,7 +834,18 @@ fn cmd_generate_gost(cfg: &Config) -> Result<u8, u8> {
     }
 
     println!("\n=== Готово (ГОСТ Р 34.10-2012-256, УНЭП) ===");
-    println!("Ключ (PKCS#8)  : {}", key_path.display());
+    println!(
+        "Ключ (PKCS#8)  : {}{}",
+        key_path.display(),
+        if pw.is_some() {
+            format!(
+                " (зашифрован паролем, PBES2/AES-256, {} итераций)",
+                gost::KEY_KDF_ROUNDS
+            )
+        } else {
+            " (без пароля!)".to_string()
+        }
+    );
     println!("Сертификат     : {}", cert_path.display());
     println!("Корень доверия : {}", dir.join("cert.pem").display());
     println!("Владелец (CN)  : {}", cfg.common_name);
@@ -837,13 +875,15 @@ fn cmd_sign(
         PathBuf::from(output)
     };
     let result = if algo.eq_ignore_ascii_case("gost2012-256") {
-        // ГОСТ-ключ лежит в cert_dir (gost_key.der/gost_cert.der), пароль не нужен.
+        // ГОСТ-ключ лежит в cert_dir (gost_key.der/gost_cert.der); пароль нужен,
+        // если ключ записан зашифрованным (EncryptedPrivateKeyInfo).
         // С токеном ГОСТ пока не поддерживается: УНЭП-класс подписывает программно.
         if token.is_requested() {
             eprintln!("ОШИБКА: --algo gost2012-256 с токеном (--token) пока не поддерживается");
             return Err(2);
         }
-        esign_pdf::sign_one_gost(input, &dst, cfg, invisible, allow_active)
+        let pw = gost_key_password(cfg)?;
+        esign_pdf::sign_one_gost(input, &dst, cfg, pw.as_deref(), invisible, allow_active)
     } else {
         if !algo.eq_ignore_ascii_case("auto") {
             eprintln!("ОШИБКА: неизвестный алгоритм «{algo}». Доступно: auto, gost2012-256");
@@ -870,6 +910,10 @@ fn cmd_sign(
             eprintln!("! Документ содержит активные элементы: {flags}");
             eprintln!("  Передайте --allow-active, если уверены.");
             Err(5)
+        }
+        Err(esign_pdf::PdfError::Core(esign_core::CoreError::BadPassword)) => {
+            eprintln!("ОШИБКА: неверный пароль закрытого ключа");
+            Err(4)
         }
         Err(e) => {
             eprintln!("ОШИБКА: {e}");
@@ -1077,13 +1121,15 @@ fn cmd_batch_files(cfg: &Config, folder: &Path, token: &TokenArgs) -> Result<u8,
 
 fn cmd_sign_file(cfg: &Config, input: &Path, algo: &str, token: &TokenArgs) -> Result<u8, u8> {
     let result = if algo.eq_ignore_ascii_case("gost2012-256") {
-        // ГОСТ-ключ лежит в cert_dir (gost_key.der/gost_cert.der), пароль не нужен.
+        // ГОСТ-ключ лежит в cert_dir (gost_key.der/gost_cert.der); пароль нужен,
+        // если ключ записан зашифрованным (EncryptedPrivateKeyInfo).
         // С токеном ГОСТ пока не поддерживается: УНЭП-класс подписывает программно.
         if token.is_requested() {
             eprintln!("ОШИБКА: --algo gost2012-256 с токеном (--token) пока не поддерживается");
             return Err(2);
         }
-        esign_core::cms::sign_detached_gost(cfg, input)
+        let pw = gost_key_password(cfg)?;
+        esign_core::cms::sign_detached_gost(cfg, input, pw.as_deref())
     } else {
         if !algo.eq_ignore_ascii_case("auto") {
             eprintln!("ОШИБКА: неизвестный алгоритм «{algo}». Доступно: auto, gost2012-256");
@@ -1108,7 +1154,7 @@ fn cmd_sign_file(cfg: &Config, input: &Path, algo: &str, token: &TokenArgs) -> R
             Ok(0)
         }
         Err(esign_core::CoreError::BadPassword) => {
-            eprintln!("ОШИБКА: не удалось прочитать ключ из cert.pfx — неверный пароль?");
+            eprintln!("ОШИБКА: не удалось прочитать закрытый ключ — неверный пароль?");
             Err(4)
         }
         Err(e) => {

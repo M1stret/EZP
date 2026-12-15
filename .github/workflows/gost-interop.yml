@@ -92,6 +92,9 @@ jobs:
           WORK="$(mktemp -d)"
           echo "GOST_WORK=$WORK" >> "$GITHUB_ENV"
           export ESIGN_DATA_DIR="$WORK/data"
+          # Ключ создаём сразу с паролем: так третий арбитр проверяет ещё и то,
+          # что наш EncryptedPrivateKeyInfo — обычный PBES2 (см. шаг ниже).
+          export ESIGN_KEY_PASSWORD='Interop-Gost-Engine-2026!'
           mkdir -p "$ESIGN_DATA_DIR/cert"
           printf '{"common_name": "Тест gost-engine", "organization": "ООО Тест", "country": "RU", "valid_days": 365, "output_dir": "cert"}' \
             > "$ESIGN_DATA_DIR/config.json"
@@ -99,6 +102,12 @@ jobs:
           target/release/esign sign tests/interop/demo.pdf "$WORK/signed.pdf" --algo gost2012-256 --invisible
           printf 'третий арбитр\n' > "$WORK/doc.txt"
           target/release/esign sign-file "$WORK/doc.txt" --algo gost2012-256
+
+          # 0. Ключ на диске зашифрован и является обычным PBES2-контейнером:
+          #    чужой openssl разбирает его структуру без нашего кода.
+          test "$(stat -c '%a' "$ESIGN_DATA_DIR/cert/gost_key.der")" = "600"
+          openssl asn1parse -inform DER -in "$ESIGN_DATA_DIR/cert/gost_key.der" -i \
+            | grep -E 'PBES2|PBKDF2|hmacWithSHA256|aes-256-cbc'
 
           # 1. Движок разбирает наш ГОСТ-сертификат (ОИДы, параметры, ключ).
           openssl x509 -in "$ESIGN_DATA_DIR/cert/gost_cert.der" -inform DER -noout \

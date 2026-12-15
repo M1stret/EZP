@@ -17,6 +17,7 @@
 import binascii
 import hashlib
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -194,6 +195,51 @@ def _pdf_signature_blob(pdf_bytes: bytes):
     return der, pdf_bytes[a:a + b] + pdf_bytes[c:c + d]
 
 
+def _gost_scalar_be(data_dir: Path) -> bytes:
+    """Скаляр ГОСТ-ключа в BE — из `gost_key.der` в любом из двух видов.
+
+    Файл бывает открытым PKCS#8 (`OCTET STRING(32)` в конце) и зашифрованным
+    `EncryptedPrivateKeyInfo` (PBES2: PBKDF2-HMAC-SHA256 + AES-256-CBC, как
+    `cert.pfx` в RSA-пути). Второй вид расшифровываем здесь независимо от Rust —
+    это и есть проверка, что контейнер стандартный и читается чужой
+    реализацией (asn1crypto + cryptography, без участия нашего кода).
+    Пароль берётся из `ESIGN_KEY_PASSWORD`, как у CLI.
+    """
+    der = (cert_dir(data_dir) / "gost_key.der").read_bytes()
+    if der[-34:-32] != b"\x04\x20":
+        password = os.environ.get("ESIGN_KEY_PASSWORD", "")
+        if not password:
+            raise SystemExit(
+                "GOST_SIGN_FAIL: gost_key.der зашифрован, а ESIGN_KEY_PASSWORD не задан"
+            )
+        der = _decrypt_pbes2(der, password)
+        if der[-34:-32] != b"\x04\x20":
+            raise SystemExit("GOST_SIGN_FAIL: после расшифровки не PKCS#8 с OCTET STRING(32)")
+    return der[-32:][::-1]  # в файле LE, gostcrypto ждёт BE
+
+
+def _decrypt_pbes2(der: bytes, password: str) -> bytes:
+    """Расшифровать EncryptedPrivateKeyInfo (PBES2) на asn1crypto + cryptography."""
+    from asn1crypto.keys import EncryptedPrivateKeyInfo
+    from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+
+    epki = EncryptedPrivateKeyInfo.load(der)
+    params = epki["encryption_algorithm"]["parameters"]
+    kdf_params = params["key_derivation_func"]["parameters"]
+    salt = kdf_params["salt"].native
+    iterations = kdf_params["iteration_count"].native
+    iv = params["encryption_scheme"]["parameters"].native
+
+    key = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, iterations, 32)
+    dec = Cipher(algorithms.AES(key), modes.CBC(iv)).decryptor()
+    plain = dec.update(epki["encrypted_data"].native) + dec.finalize()
+
+    pad = plain[-1]  # PKCS#7
+    if not 1 <= pad <= 16:
+        raise SystemExit("GOST_SIGN_FAIL: неверный пароль или повреждённый ключ")
+    return plain[:-pad]
+
+
 def _gost_public_key(cert_der: bytes) -> bytes:
     """Открытый ключ из сертификата в порядке, который ждёт gostcrypto.
 
@@ -316,12 +362,8 @@ def cmd_sign_gost_sig(target: Path, data_dir: Path) -> int:
         print(f"GOST_SIGN_FAIL: нет {cert_path.name}/{key_path.name} в каталоге данных")
         return 4
 
-    # PKCS#8: последние 32 байта — скаляр; в файле он LE, gostcrypto ждёт BE.
-    key_der = key_path.read_bytes()
-    if key_der[-34:-32] != b"\x04\x20":
-        print("GOST_SIGN_FAIL: неожиданный формат gost_key.der (ожидался PKCS#8 с OCTET STRING(32))")
-        return 4
-    private_be = key_der[-32:][::-1]
+    # Скаляр: из открытого или зашифрованного PKCS#8 (см. _gost_scalar_be).
+    private_be = _gost_scalar_be(data_dir)
 
     cert = ax509.Certificate.load(cert_path.read_bytes())
     data = target.read_bytes()

@@ -899,6 +899,7 @@ dependencies = [
  "p256",
  "p384",
  "pem",
+ "pkcs5",
  "pkcs8",
  "rand 0.8.8",
  "rcgen",
@@ -1920,6 +1921,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f950b2377845cebe5cf8b5165cb3cc1a5e0fa5cfa3e1f7f55707d8fd82e0a7b7"
 dependencies = [
  "der",
+ "pkcs5",
+ "rand_core 0.6.4",
  "spki",
 ]
 

@@ -1,22 +1,22 @@
-//! Параметры кривых ГОСТ Р 34.10-2012 (длина 256 бит).
+//! Параметры кривых ГОСТ Р 34.10-2012 (длина 256 и 512 бит).
 //!
 //! Кривая: `y² = x³ + a·x + b (mod p)`; подпись живёт в подгруппе простого
 //! порядка `q`, порождённой базовой точкой `P = (base_x, base_y)`.
 //!
-//! Константы хранятся как 32-байтовые **big-endian** значения — ровно так, как
-//! они опубликованы в RFC 7836 / RFC 7091. Это только представление чисел:
-//! порядок байтов подписи и ключей задаётся отдельно (RFC 9215) и к константам
-//! отношения не имеет.
+//! Константы хранятся как **big-endian** значения, выровненные вправо в массиве
+//! 64 байта (для 256-битных наборов левые 32 байта — нули). Это только
+//! представление чисел: порядок байтов подписи и ключей задаётся отдельно
+//! (RFC 9215) и к константам отношения не имеет.
 
 use num_bigint::BigUint;
 
 use crate::point::Point;
 
-/// Разбор 64 hex-символов в 32 байта на этапе компиляции.
-const fn hex32(s: &str) -> [u8; 32] {
-    let b = s.as_bytes();
-    assert!(b.len() == 64, "ожидалось 64 hex-символа");
+/// Максимальная длина значения в байтах (512-битные наборы).
+pub(crate) const MAX_LEN: usize = 64;
 
+/// Разбор hex-строки в 32 байта на этапе компиляции.
+const fn hex32(s: &str) -> [u8; 32] {
     const fn nibble(c: u8) -> u8 {
         match c {
             b'0'..=b'9' => c - b'0',
@@ -25,7 +25,8 @@ const fn hex32(s: &str) -> [u8; 32] {
             _ => panic!("недопустимый hex-символ"),
         }
     }
-
+    let b = s.as_bytes();
+    assert!(b.len() == 64, "ожидалось 64 hex-символа");
     let mut out = [0u8; 32];
     let mut i = 0;
     while i < 32 {
@@ -35,33 +36,87 @@ const fn hex32(s: &str) -> [u8; 32] {
     out
 }
 
-/// Параметры кривой (константы — big-endian).
+/// Разбор hex-строки в 64 байта на этапе компиляции.
+const fn hex64(s: &str) -> [u8; 64] {
+    const fn nibble(c: u8) -> u8 {
+        match c {
+            b'0'..=b'9' => c - b'0',
+            b'a'..=b'f' => c - b'a' + 10,
+            b'A'..=b'F' => c - b'A' + 10,
+            _ => panic!("недопустимый hex-символ"),
+        }
+    }
+    let b = s.as_bytes();
+    assert!(b.len() == 128, "ожидалось 128 hex-символов");
+    let mut out = [0u8; 64];
+    let mut i = 0;
+    while i < 64 {
+        out[i] = nibble(b[2 * i]) * 16 + nibble(b[2 * i + 1]);
+        i += 1;
+    }
+    out
+}
+
+/// Дополнить 32-байтное big-endian значение нулями слева до 64 байт.
+const fn pad32(v: [u8; 32]) -> [u8; 64] {
+    let mut out = [0u8; 64];
+    let mut i = 0;
+    while i < 32 {
+        out[32 + i] = v[i];
+        i += 1;
+    }
+    out
+}
+
+/// Параметры кривой — big-endian значения, выровненные вправо в 64 байта.
 #[derive(Clone, Copy, Debug)]
 pub struct CurveParams {
+    /// Длина одного значения в байтах: 32 для 256-бит, 64 для 512.
+    pub field_len: usize,
     /// Модуль поля.
-    pub p: [u8; 32],
+    pub p: [u8; MAX_LEN],
     /// Коэффициент `a`.
-    pub a: [u8; 32],
+    pub a: [u8; MAX_LEN],
     /// Коэффициент `b`.
-    pub b: [u8; 32],
+    pub b: [u8; MAX_LEN],
     /// Порядок подгруппы (простое число).
-    pub q: [u8; 32],
+    pub q: [u8; MAX_LEN],
     /// X базовой точки.
-    pub base_x: [u8; 32],
+    pub base_x: [u8; MAX_LEN],
     /// Y базовой точки.
-    pub base_y: [u8; 32],
+    pub base_y: [u8; MAX_LEN],
 }
 
 impl CurveParams {
+    /// 256-битный набор: 32-байтные hex-константы, дополненные нулями слева.
     const fn new(p: &str, a: &str, b: &str, q: &str, base_x: &str, base_y: &str) -> Self {
         Self {
-            p: hex32(p),
-            a: hex32(a),
-            b: hex32(b),
-            q: hex32(q),
-            base_x: hex32(base_x),
-            base_y: hex32(base_y),
+            field_len: 32,
+            p: pad32(hex32(p)),
+            a: pad32(hex32(a)),
+            b: pad32(hex32(b)),
+            q: pad32(hex32(q)),
+            base_x: pad32(hex32(base_x)),
+            base_y: pad32(hex32(base_y)),
         }
+    }
+
+    /// 512-битный набор: 64-байтные hex-константы.
+    const fn new512(p: &str, a: &str, b: &str, q: &str, base_x: &str, base_y: &str) -> Self {
+        Self {
+            field_len: 64,
+            p: hex64(p),
+            a: hex64(a),
+            b: hex64(b),
+            q: hex64(q),
+            base_x: hex64(base_x),
+            base_y: hex64(base_y),
+        }
+    }
+
+    /// Длина подписи на проводе: `2 × field_len` (RFC 9215 §2).
+    pub const fn signature_len(&self) -> usize {
+        2 * self.field_len
     }
 
     /// Рабочий контекст: числа `BigUint` и базовая точка.
@@ -90,9 +145,21 @@ impl CurveParams {
     }
 }
 
-/// Big-endian байты → число.
-pub(crate) fn be(bytes: &[u8; 32]) -> BigUint {
+/// Big-endian байты (до 64) → число.
+pub(crate) fn be(bytes: &[u8; MAX_LEN]) -> BigUint {
     BigUint::from_bytes_be(bytes)
+}
+
+/// Число → `len` байт big-endian (дополняется нулями слева).
+pub(crate) fn be_n(v: &BigUint, len: usize) -> Vec<u8> {
+    let raw = v.to_bytes_be();
+    let mut out = vec![0u8; len];
+    if raw.len() >= len {
+        out.copy_from_slice(&raw[raw.len() - len..]);
+    } else {
+        out[len - raw.len()..].copy_from_slice(&raw);
+    }
+    out
 }
 
 /// Число → 32 байта big-endian (дополняется нулями слева).
@@ -176,6 +243,29 @@ pub const GOST_256_PARAM_SET_A: CurveParams = CurveParams::new(
     "400000000000000000000000000000000FD8CDDFC87B6635C115AF556C360C67",
     "91E38443A5E82C0D880923425712B2BB658B9196932E02C78B2582FE742DAA28",
     "32879423AB1A0375895786C4BB46E9565FDE0B5344766740AF268ADB32322E5C",
+);
+
+/// `id-tc26-gost-3410-2012-512-paramSetA` — набор параметров для ГОСТ Р 34.10-2012
+/// с длиной 512 бит.
+///
+/// Константы сверены по двум независимым реализациям и совпали побайтово:
+/// `gostcrypto` (`CURVES_R_1323565_1_024_2019`) и `gost-engine`
+/// (`gost_params.c`, коммит `efe49cc4`). Базовая точка: `x = 3`.
+///
+/// `a = p − 3` — в этом наборе кривая в короткой форме Вейерштрасса.
+pub const GOST_512_PARAM_SET_A: CurveParams = CurveParams::new512(
+    "FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF\
+     FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFDC7",
+    "FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF\
+     FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFDC4",
+    "E8C2505DEDFC86DDC1BD0B2B6667F1DA34B82574761CB0E879BD081CFD0B6265\
+     EE3CB090F30D27614CB4574010DA90DD862EF9D4EBEE4761503190785A71C760",
+    "FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF\
+     27E69532F48D89116FF22B8D4E0560609B4B38ABFAD2B85DCACDB1411F10B275",
+    "0000000000000000000000000000000000000000000000000000000000000000\
+     0000000000000000000000000000000000000000000000000000000000000003",
+    "7503CFE87A836AE3A61B8816E25450E6CE5E1C93ACF1ABC1778064FDCBEFA921\
+     DF1626BE4FD036E93D75E6A50E3A41E98028FE5FC235F5B889A589CB5215F2A4",
 );
 
 /// OID набора параметров `paramSetA` (RFC 9215 §4.2).

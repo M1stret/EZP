@@ -1,11 +1,13 @@
-//! `gost2012` — ГОСТ Р 34.10-2012 (длина 256 бит) и Стрибог-256.
+//! `gost2012` — ГОСТ Р 34.10-2012 (256 и 512 бит) и Стрибог-256/512.
 //!
 //! Крейт даёт недостающие для УНЭП-класса примитивы:
 //!
 //! * [`streebog256`] — ГОСТ Р 34.11-2012, выход 256 бит;
 //! * [`SecretKey`] / [`PublicKey`] — ключи с проверкой принадлежности подгруппе;
 //! * [`sign`] / [`verify`] — подпись и проверка по RFC 7091;
-//! * [`parse_signature`], [`digest_to_e`] — разбор подписи и α;
+//! * [`parse_signature`], [`digest_to_e`] — разбор подписи и α (256 бит);
+//! * [`sign_slice`], [`verify_slice`], [`digest_to_e_slice`], [`streebog512`],
+//!   [`GOST_512_PARAM_SET_A`] — то же для 512 бит (Стрибог-512);
 //! * кодировки провода по RFC 9215/9548: подпись `BE(s)‖BE(r)`, открытый ключ
 //!   `LE(x)‖LE(y)`, скаляр `LE`.
 //!
@@ -13,13 +15,23 @@
 //!
 //! | Что | Как | Источник |
 //! |---|---|---|
-//! | α (дайджест → число) | big-endian, `mod q` | RFC 7091 §5.3, RFC 6986 §9 п. 3.6 |
+//! | α (дайджест → число) | **little-endian** (первый октет — младший), `mod q` | RFC 7091 §5.3/§6.1; сверено с `gost-engine` (`BN_lebin2bn`), см. `ZADACHA2_INTEROP.md` §10–11 |
 //! | подпись на проводе | `BE(s) ‖ BE(r)`, 64 байта | RFC 9215 §2 |
 //! | OID подписи | `1.2.643.7.1.1.3.2`, params опущены | RFC 9215 §2 |
 //! | OID Стрибог-256 | `1.2.643.7.1.1.2.2`, params опущены | RFC 9215 §3 |
 //! | открытый ключ в SPKI | BIT STRING → OCTET STRING(64) = `LE(x)‖LE(y)` | RFC 9215 §4.3 |
 //! | params SPKI | `SEQUENCE{ paramSetA }`, digestParamSet опущен | RFC 9215 §4.2 |
 //! | скаляр в PKCS#8 | OCTET STRING, 32 байта LE, version=1 | RFC 9548 §5.3 |
+//!
+//! ## Что реализовано для 512 бит, а что нет
+//!
+//! Есть примитивы: Стрибог-512, подпись и проверка на `512-paramSetA`, ключи и
+//! их кодировки произвольной длины (`sign_slice`, `verify_slice`,
+//! `SecretKey::from_le_slice`, `PublicKey::from_octets_slice`).
+//!
+//! Нет PKIX/CMS для 512: сертификаты, `esign-core` и `pdf_signer` пока работают
+//! только с 256-битным набором. 512-битные подписи пока живут на уровне
+//! примитивов и проверяются интероп-стендом, а не CLI.
 //!
 //! Отклонение от первоначального текста задания (там предполагались `LE r‖s`
 //! и `params = NULL`) задокументировано в отчёте ЗАДАЧИ 1.
@@ -49,13 +61,15 @@ pub mod point;
 pub mod sign;
 pub mod streebog;
 
-pub use params::{Ctx, CurveParams, GOST_256_PARAM_SET_A, PARAM_SET_A_OID};
+pub use params::{Ctx, CurveParams, GOST_256_PARAM_SET_A, GOST_512_PARAM_SET_A, PARAM_SET_A_OID};
 pub use point::Point;
 pub use sign::{
-    digest_to_e, parse_signature, sign, sign_with_k, verify, PublicKey, SecretKey, DIGEST_LEN,
-    KEY_LEN, PUBLIC_KEY_256_OID, SIGNATURE_LEN, SIGN_256_OID,
+    digest_to_e, digest_to_e_slice, parse_signature, parse_signature_slice, sign, sign_slice,
+    sign_with_k, sign_with_k_slice, verify, verify_slice, PublicKey, SecretKey, DIGEST_LEN,
+    DIGEST_LEN_512, KEY_LEN, KEY_LEN_512, PUBLIC_KEY_256_OID, SIGNATURE_LEN, SIGNATURE_LEN_512,
+    SIGN_256_OID,
 };
-pub use streebog::{streebog256, STREEBOG256_OID};
+pub use streebog::{streebog256, streebog512, STREEBOG256_OID, STREEBOG512_OID};
 
 use thiserror::Error;
 
@@ -79,6 +93,7 @@ pub type Result<T> = std::result::Result<T, GostError>;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::point;
     use num_bigint::BigUint;
     use params::RFC7091_TEST_CURVE;
     use rand_core::{CryptoRng, RngCore};
@@ -350,6 +365,120 @@ mod tests {
             !verify(&bad_digest, &pk, &sig, c),
             "искажённый дайджест принят"
         );
+    }
+
+    /// M1 из RFC 6986 §10.1 — 63 байта ASCII «012345…012» **в печатном порядке
+    /// RFC** (то есть обратном порядку октетов, как и M2 у 256-битного варианта).
+    const M1: &str = "3031323334353637383930313233343536373839303132333435363738393031\
+                      32333435363738393031323334353637383930313233343536373839303132";
+
+    /// H₅₁₂(M1) по RFC 6986 §10.1 — **в печатном порядке RFC**.
+    const M1_HASH_512_RFC: &str = "53d3a3a02b2834eec06bbd9857ca7732c838f3a333f1d6c97761132736505ab8\
+                                   22c05b8387749b18e9a51663f02badaa2225cd9ffcb15382e77a3441d1d40f15";
+
+    #[test]
+    fn streebog512_rfc6986_m1() {
+        // Как и у 256-битного варианта, RFC печатает вектор в обратном порядке.
+        let m1 = rev(&unhex(M1));
+        assert_eq!(m1.len(), 63, "M1 должен быть 63 байта");
+
+        let mut digest = [0u8; 64];
+        digest.copy_from_slice(&streebog512(&m1));
+        assert_eq!(
+            digest,
+            arr64(&hex_rev(M1_HASH_512_RFC)),
+            "E2E: Стрибог-512 на M1 (RFC 6986 §10.1)"
+        );
+
+        // Печатная форма RFC — обратная к октетам библиотеки (та же ловушка,
+        // что и у M2 для 256 бит).
+        assert_ne!(digest.as_slice(), unhex(M1_HASH_512_RFC).as_slice());
+    }
+
+    #[test]
+    fn param_set_a_512_curve_is_sane() {
+        let c = &GOST_512_PARAM_SET_A;
+        assert_eq!(c.field_len, 64);
+        assert_eq!(c.signature_len(), 128);
+
+        let ctx = c.ctx();
+        // Базовая точка на кривой и q·P = ∞.
+        let base = c.base_point();
+        assert!(base.on_curve(&ctx), "базовая точка 512 не на кривой");
+        assert!(
+            point::is_infinity(point::mul(&ctx.q, &base, &ctx)),
+            "q·P ≠ ∞ для 512-битного набора"
+        );
+        // a = p − 3 в этом наборе (короткая форма Вейерштрасса).
+        assert_eq!(ctx.a, &ctx.p - 3u32, "a ≠ p − 3 в 512-paramSetA");
+    }
+
+    #[test]
+    fn roundtrip_sign_verify_param_set_a_512() {
+        let c = &GOST_512_PARAM_SET_A;
+        let mut rng = TestRng(0xC0FF_EE51_2000_0001);
+
+        for i in 0..3u8 {
+            let sk = SecretKey::generate(c, &mut rng);
+            let pk = sk.public_key(c);
+            assert!(pk.point_on_curve(c), "открытый ключ 512 вне кривой");
+
+            // Ключ переживает кодировку LE(x)‖LE(y) длиной 128 байт.
+            let octets = pk.to_octets_le_vec(c);
+            assert_eq!(octets.len(), 128, "длина открытого ключа 512");
+            let restored = PublicKey::from_octets_slice(&octets, c).expect("ключ 512 разбирается");
+            assert_eq!(restored.coords_be_vec(c), pk.coords_be_vec(c));
+
+            let digest = streebog512(&[i; 71]);
+            let sig = sign_slice(&digest, &sk, c, &mut rng);
+            assert_eq!(sig.len(), SIGNATURE_LEN_512);
+            assert!(
+                verify_slice(&digest, &pk, &sig, c),
+                "итерация {i}: 512-подпись не проверилась"
+            );
+
+            // Чужая подпись/ключ — отказ.
+            let other = SecretKey::generate(c, &mut rng).public_key(c);
+            assert!(
+                !verify_slice(&digest, &other, &sig, c),
+                "512: подпись прошла под чужим ключом"
+            );
+            let mut bad = sig.clone();
+            bad[127] ^= 1;
+            assert!(
+                !verify_slice(&digest, &pk, &bad, c),
+                "512: искажённая подпись принята"
+            );
+
+            // r, s строго в [1, q−1].
+            let (r, s) = parse_signature_slice(&sig, c);
+            assert_eq!(r.len(), 64);
+            assert!(BigUint::from_bytes_be(&r) < c.ctx().q);
+            assert!(BigUint::from_bytes_be(&s) < c.ctx().q);
+        }
+    }
+
+    #[test]
+    fn sizes_do_not_mix() {
+        // Нельзя подсунуть 256-битную подпись/ключ/скаляр в 512-битный набор.
+        let c256 = &GOST_256_PARAM_SET_A;
+        let c512 = &GOST_512_PARAM_SET_A;
+        let mut rng = TestRng(0x1122_3344_5566_7788);
+        let sk = SecretKey::generate(c256, &mut rng);
+
+        assert!(
+            SecretKey::from_le_slice(&sk.to_le_vec(), c512).is_err(),
+            "32-байтный скаляр принят как 512-битный"
+        );
+        let pk = sk.public_key(c256);
+        assert!(
+            PublicKey::from_octets_slice(&pk.to_octets_le(), c512).is_err(),
+            "64-байтная точка принята как 512-битная"
+        );
+        // И наоборот: подпись неверной длины просто не проверяется.
+        let digest512 = streebog512(b"x");
+        let sig256 = [0u8; SIGNATURE_LEN];
+        assert!(!verify_slice(&digest512, &pk, &sig256, c512));
     }
 
     #[test]

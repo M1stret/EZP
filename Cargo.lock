@@ -869,74 +869,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
 
 [[package]]
-name = "esign-cli"
-version = "0.1.5"
-dependencies = [
- "chrono",
- "clap",
- "esign-core",
- "esign-pdf",
- "libc",
- "serde_json",
-]
-
-[[package]]
-name = "esign-core"
-version = "0.1.5"
-dependencies = [
- "chrono",
- "cms",
- "const-oid",
- "cryptoki",
- "der",
- "dirs",
- "gost2012",
- "hex",
- "hostname",
- "keystore-core",
- "keystore-pkcs12",
- "libc",
- "p256",
- "p384",
- "pem",
- "pkcs5",
- "pkcs8",
- "rand 0.8.8",
- "rcgen",
- "rsa",
- "rusqlite",
- "serde",
- "serde_json",
- "sha2",
- "signature",
- "spki",
- "thiserror 2.0.21",
- "time",
- "ureq",
- "windows-sys 0.59.0",
- "x509-cert",
- "zeroize",
-]
-
-[[package]]
-name = "esign-pdf"
-version = "0.1.5"
-dependencies = [
- "ab_glyph",
- "chrono",
- "cms",
- "der",
- "esign-core",
- "lopdf",
- "pdf_signer",
- "png",
- "qrcode",
- "serde",
- "thiserror 2.0.21",
- "x509-cert",
-]
-
-[[package]]
 name = "fallible-iterator"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1081,17 +1013,6 @@ checksum = "f0d8a4362ccb29cb0b265253fb0a2728f592895ee6854fd9bc13f2ffda266ff1"
 dependencies = [
  "opaque-debug",
  "polyval",
-]
-
-[[package]]
-name = "gost2012"
-version = "0.1.5"
-dependencies = [
- "num-bigint",
- "rand_core 0.6.4",
- "streebog",
- "thiserror 2.0.21",
- "zeroize",
 ]
 
 [[package]]
@@ -1732,6 +1653,85 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c08d65885ee38876c4f86fa503fb49d7b507c2b62552df7c70b2fce627e06381"
 
 [[package]]
+name = "openesign-cli"
+version = "0.1.5"
+dependencies = [
+ "chrono",
+ "clap",
+ "libc",
+ "openesign-core",
+ "openesign-pdf",
+ "serde_json",
+]
+
+[[package]]
+name = "openesign-core"
+version = "0.1.5"
+dependencies = [
+ "chrono",
+ "cms",
+ "const-oid",
+ "cryptoki",
+ "der",
+ "dirs",
+ "hex",
+ "hostname",
+ "keystore-core",
+ "keystore-pkcs12",
+ "libc",
+ "openesign-gost",
+ "p256",
+ "p384",
+ "pem",
+ "pkcs5",
+ "pkcs8",
+ "rand 0.8.8",
+ "rcgen",
+ "rsa",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2",
+ "signature",
+ "spki",
+ "thiserror 2.0.21",
+ "time",
+ "ureq",
+ "windows-sys 0.59.0",
+ "x509-cert",
+ "zeroize",
+]
+
+[[package]]
+name = "openesign-gost"
+version = "0.1.5"
+dependencies = [
+ "num-bigint",
+ "rand_core 0.6.4",
+ "streebog",
+ "thiserror 2.0.21",
+ "zeroize",
+]
+
+[[package]]
+name = "openesign-pdf"
+version = "0.1.5"
+dependencies = [
+ "ab_glyph",
+ "chrono",
+ "cms",
+ "der",
+ "lopdf",
+ "openesign-core",
+ "pdf_signer",
+ "png",
+ "qrcode",
+ "serde",
+ "thiserror 2.0.21",
+ "x509-cert",
+]
+
+[[package]]
 name = "option-ext"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1823,8 +1823,8 @@ dependencies = [
  "ed25519",
  "ed25519-dalek",
  "flate2",
- "gost2012",
  "lopdf",
+ "openesign-gost",
  "p12-keystore",
  "p256",
  "p384",

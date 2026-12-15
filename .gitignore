@@ -1,5 +1,5 @@
 /target
-/crates/esign-gui/target
+/crates/openesign-gui/target
 /dist
 *.log
 .DS_Store

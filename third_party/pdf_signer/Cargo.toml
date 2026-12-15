@@ -96,7 +96,10 @@ features = [
 version = "1"
 
 [dependencies.gost2012]
-path = "../../crates/gost2012"
+# Ключ зависимости оставлен `gost2012`, чтобы не править vendored-код: пакет
+# называется openesign-gost (переименование проекта EZP → OpenESign).
+package = "openesign-gost"
+path = "../../crates/openesign-gost"
 
 [dependencies.lopdf]
 version = "0.36"

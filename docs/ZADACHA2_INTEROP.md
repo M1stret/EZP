@@ -120,10 +120,10 @@ Rust, ориентируясь на поведение `gostcrypto`.
 pip install gostcrypto asn1crypto cryptography     # pyhanko — для разделов A–F
 
 # только ГОСТ-раздел, без pyHanko и Python-версии проекта:
-ESIGN_INTEROP_ONLY=gost bash tests/interop/run_interop.sh target/debug/esign
+OPENESIGN_INTEROP_ONLY=gost bash tests/interop/run_interop.sh target/debug/openesign
 
 # весь стенд:
-bash tests/interop/run_interop.sh target/debug/esign /path/to/esign-python
+bash tests/interop/run_interop.sh target/debug/openesign /path/to/esign-python
 ```
 
 В CI (`build-windows.yml`) раздел G идёт вместе с остальными: добавлен
@@ -144,8 +144,8 @@ bash tests/interop/run_interop.sh target/debug/esign /path/to/esign-python
 == G8. порча файла с Python-подписью ==            Rust: отказ (2)
 ```
 
-`cargo test -p esign-pdf --test gost_pdf` — 2 passed (три прогона подряд);
-`cargo test -p esign-core --lib` — 19 passed.
+`cargo test -p openesign-pdf --test gost_pdf` — 2 passed (три прогона подряд);
+`cargo test -p openesign-core --lib` — 19 passed.
 
 ## 8. Что осознанно не делалось
 
@@ -175,7 +175,7 @@ bash tests/interop/run_interop.sh target/debug/esign /path/to/esign-python
 2. **`gostcrypto` — не эталон ФСБ, и это уже подтвердилось делом.** Совпадение
    с ним ничего не доказывало: он читает α как big-endian, как и мы до
    исправления, — «интероп» был зелёным при сломанной подписи (§10). Эталонные
-   KAT из RFC 6986/7091 — отдельно, в `crates/gost2012`; арбитр по совместимости
+   KAT из RFC 6986/7091 — отдельно, в `crates/openesign-gost`; арбитр по совместимости
    — `gost-engine`.
 3. **PDF-подпись Python-стороной не проверяется** (§8.1): регрессия, которая
    проявится только при подписи PDF чужим ГОСТ-стеком, не была бы поймана.
@@ -198,7 +198,7 @@ bash tests/interop/run_interop.sh target/debug/esign /path/to/esign-python
 
 Шаг проверки подписи помечен `continue-on-error: true` — job зелёный, но
 расхождение видно в логах. Это осознанно: чинить его нужно не в CI, а в
-`crates/gost2012`, и это отдельное решение (см. ниже).
+`crates/openesign-gost`, и это отдельное решение (см. ниже).
 
 ### 10.1. Что именно расходится
 
@@ -215,7 +215,7 @@ bash tests/interop/run_interop.sh target/debug/esign /path/to/esign-python
 
 * gost-engine (`gost_ec_sign.c`, `gost_ec_verify`): `md = BN_lebin2bn(dgst)` —
   дайджест читается как **little-endian**;
-* наш `crates/gost2012`: `α = BigUint::from_bytes_be(digest)` — **big-endian**.
+* наш `crates/openesign-gost`: `α = BigUint::from_bytes_be(digest)` — **big-endian**.
 
 ### 10.2. Кто прав: RFC 7091 §5.3 и §6.1
 
@@ -246,7 +246,7 @@ gost-engine.** Вывод: расхождение в §10.1 — не приди�
 
 ### 10.3. Почему это не поймали раньше
 
-* KAT в `crates/gost2012` (RFC 7091 §7) задаёт `e` числом — порядок байтов в
+* KAT в `crates/openesign-gost` (RFC 7091 §7) задаёт `e` числом — порядок байтов в
   него вообще не входит;
 * E2E-KAT и все roundtrip-тесты само-согласованы: подпись проверяется своим же
   `verify`, поэтому любая общая для `sign`/`verify` конвенция проходит;
@@ -262,10 +262,10 @@ gost-engine.** Вывод: расхождение в §10.1 — не приди�
 Правка: `α` считать как little-endian от наших октетов (эквивалентно
 `int_be` от печатного порядка RFC). Затрагивает:
 
-1. `crates/gost2012/src/sign.rs` — `digest_to_e` и verify (сейчас
+1. `crates/openesign-gost/src/sign.rs` — `digest_to_e` и verify (сейчас
    `from_bytes_be`), док-комментарий «менять нельзя» переписать с обоснованием
    из §10.2;
-2. тесты `crates/gost2012`: KAT §7 (подавать `e` в LE), E2E-KAT (сейчас
+2. тесты `crates/openesign-gost`: KAT §7 (подавать `e` в LE), E2E-KAT (сейчас
    проверяет `e_be != e_le` — инвертировать);
 3. `tests/interop.py` — для `gostcrypto` появится обратный адаптер
    (реверс дайджеста перед `verify`, как сейчас реверс половин подписи);
@@ -307,8 +307,8 @@ Workflow доведён до рабочего состояния: gost-engine с
 
 | Файл | Изменение |
 |---|---|
-| `crates/gost2012/src/sign.rs` | `digest_to_e` → `BigUint::from_bytes_le`; `sign_with_k` и `verify` считают α только через `digest_to_e` (раньше дублировали `from_bytes_be`); док-комментарий модуля переписан: обоснование из §10.2 вместо прежнего «BE, менять нельзя» |
-| `crates/gost2012/src/lib.rs` | KAT §7 и E2E-KAT подают октеты `e` в обратном печатному порядке (так `int_le` от них равен напечатанному в RFC числу) и утверждают, что big-endian-прочтение дало бы другое α |
+| `crates/openesign-gost/src/sign.rs` | `digest_to_e` → `BigUint::from_bytes_le`; `sign_with_k` и `verify` считают α только через `digest_to_e` (раньше дублировали `from_bytes_be`); док-комментарий модуля переписан: обоснование из §10.2 вместо прежнего «BE, менять нельзя» |
+| `crates/openesign-gost/src/lib.rs` | KAT §7 и E2E-KAT подают октеты `e` в обратном печатному порядке (так `int_le` от них равен напечатанному в RFC числу) и утверждают, что big-endian-прочтение дало бы другое α |
 | `tests/interop/interop.py` | `gostcrypto` читает дайджест как big-endian (`bytearray_to_int` → `int.from_bytes(..., 'big')`), поэтому для него октеты переворачиваются: и при проверке нашей подписи, и при подписи в обратном направлении |
 | `.github/workflows/gost-interop.yml` | шаг проверки подписи стал обязательным (`continue-on-error` снят); добавлена проверка подписи PDF — CMS из `/Contents` против конкатенации участков `/ByteRange` |
 

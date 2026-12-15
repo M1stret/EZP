@@ -6,25 +6,25 @@
 
 | № | Пункт задания | Статус | Чем подтверждено |
 |---|---|---|---|
-| 1 | примитивы `crates/gost2012`, α = LE (RFC 7091 §5.3), E2E-KAT, roundtrip | **готово** | `cargo test -p gost2012` → **7 passed + 1 doctest** |
-| 2 | ГОСТ PKIX/CMS в `esign-core` (SPKI, PKCS#8, сертификат, CMS) | **готово** | `cargo test -p esign-core --lib gost::` → **6 passed** (настоящий крейт, не стенд) |
-| 3 | ветки ГОСТ в `pdf_signer`, включая `trust.rs::verify_signature`, **и подпись PDF ГОСТ-ключом** | **готово** | `cargo test --lib gost` в `pdf_signer` → **3 passed**; `cargo test -p esign-pdf --test gost_pdf` → **2 passed**; §6 |
-| 4 | CLI `--algo gost2012-256` (generate, sign, sign-file) | **готово** | `cargo build -p esign-cli` → Finished, EXIT=0; живой прогон `generate → sign → verify` → `ИТОГ: OK`, `sign-file → verify-file` → `OK` |
+| 1 | примитивы `crates/openesign-gost`, α = LE (RFC 7091 §5.3), E2E-KAT, roundtrip | **готово** | `cargo test -p openesign-gost` → **7 passed + 1 doctest** |
+| 2 | ГОСТ PKIX/CMS в `openesign-core` (SPKI, PKCS#8, сертификат, CMS) | **готово** | `cargo test -p openesign-core --lib gost::` → **6 passed** (настоящий крейт, не стенд) |
+| 3 | ветки ГОСТ в `pdf_signer`, включая `trust.rs::verify_signature`, **и подпись PDF ГОСТ-ключом** | **готово** | `cargo test --lib gost` в `pdf_signer` → **3 passed**; `cargo test -p openesign-pdf --test gost_pdf` → **2 passed**; §6 |
+| 4 | CLI `--algo gost2012-256` (generate, sign, sign-file) | **готово** | `cargo build -p openesign-cli` → Finished, EXIT=0; живой прогон `generate → sign → verify` → `ИТОГ: OK`, `sign-file → verify-file` → `OK` |
 | 5 | этот отчёт | готово | — |
 
 Пункт 3 закрыт целиком: и проверка/доверие (`pdf_signer`), и **подписание**
-PDF ГОСТ-ключом (`esign_pdf::sign_one_gost` + CLI) — см. §6.2.
+PDF ГОСТ-ключом (`openesign_pdf::sign_one_gost` + CLI) — см. §6.2.
 
 ## 1. Состояние репозитория на входе — расхождение с прошлой сессией
 
 Первым делом, как требовалось, выполнены `git remote -v`, `cat Cargo.toml`,
-`cargo test -p gost2012`. Результат оказался не тем, что описано в заметках:
+`cargo test -p openesign-gost`. Результат оказался не тем, что описано в заметках:
 
 * `/home/user` был **полностью пуст**, каталога `/home/user/EZP-Rust` не существовало.
   Песочница не «тормозила» — рабочей копии просто не было;
 * ветки/коммита `ccd511e` (локальный dev-HEAD) в природе не осталось: на remote есть
   только `main = 812851c` = `v0.1.2` и теги `v0.1.0…v0.1.2`;
-* `crates/gost2012` **не существовал**, и `cargo test -p gost2012` отвечал
+* `crates/openesign-gost` **не существовал**, и `cargo test -p openesign-gost` отвечал
   `error: package ID specification 'gost2012' did not match any packages`.
 
 То есть «6/6 зелёных» из прошлой сессии были зафиксированы только в переписке
@@ -34,7 +34,7 @@ PDF ГОСТ-ключом (`esign_pdf::sign_one_gost` + CLI) — см. §6.2.
 Репозиторий восстановлен клонированием публичного URL, который вы дали в начале сообщения;
 никакие данные наружу не отправлялись, push не делался.
 
-## 2. `crates/gost2012` — примитивы
+## 2. `crates/openesign-gost` — примитивы
 
 | Файл | Содержимое |
 |---|---|
@@ -82,12 +82,12 @@ big-endian-прочтение дало бы другое α.
 Прогон (локально, как и предписывалось):
 
 ```
-cargo test -p gost2012
+cargo test -p openesign-gost
 running 7 tests ... test result: ok. 7 passed; 0 failed
 Doc-tests: 1 passed
 ```
 
-Весь workspace локально не проверяется — `-p gost2012` остаётся единственным надёжным прогоном (§3.3).
+Весь workspace локально не проверяется — `-p openesign-gost` остаётся единственным надёжным прогоном (§3.3).
 
 ### 2.3 Что было проверено независимо, а не «по памяти»
 
@@ -144,7 +144,7 @@ error[E0658]: use of unstable library feature `unsigned_is_multiple_of`
   --> keystore-core-1.0.0/src/pem.rs:162
 ```
 
-`keystore-core 1.0.0` (существующая зависимость `esign-core`) требует Rust ≥ 1.87,
+`keystore-core 1.0.0` (существующая зависимость `openesign-core`) требует Rust ≥ 1.87,
 а в песочнице 1.85.1 и нет `rustup`. CI в репозитории использует
 `dtolnay/rust-toolchain@stable`, то есть там сборка пройдёт.
 
@@ -152,14 +152,14 @@ error[E0658]: use of unstable library feature `unsigned_is_multiple_of`
 доступен. Поставлен свежий стабильный тулчейн (`rustc 1.100.1`) — **и блокер снят**:
 
 ```
-cargo test -p esign-core --lib gost::   → 5 passed
+cargo test -p openesign-core --lib gost::   → 5 passed
 ```
 
-То есть ГОСТ-модуль проверен в настоящем `esign-core`, а не только в стенде
+То есть ГОСТ-модуль проверен в настоящем `openesign-core`, а не только в стенде
 (`/home/user/glue_probe`, те же версии `der`/`x509-cert`/`cms`/`spki`/`pkcs8`).
 Стенд остаётся полезен как быстрый прогон без сборки всего ядра.
 
-Важно: **штатный** компилятор песочницы — 1.85.1, на нём `esign-core` не собирается.
+Важно: **штатный** компилятор песочницы — 1.85.1, на нём `openesign-core` не собирается.
 CI использует `dtolnay/rust-toolchain@stable`, так что там всё в порядке, но если
 кто-то воспроизводит сборку локально, нужен Rust ≥ 1.87.
 
@@ -188,7 +188,7 @@ UTF8String }`. Кириллица и запятые теперь кодирую�
 gost2012-256` проверяет это до генерации ключа и возвращает код 2 с подсказкой
 задать `common_name` в `config.json`. Тест — `empty_common_name_is_rejected`.
 
-## 4. `esign-core/src/gost.rs` — ГОСТ PKIX и CMS
+## 4. `openesign-core/src/gost.rs` — ГОСТ PKIX и CMS
 
 | Объект | Кодировка | Источник |
 |---|---|---|
@@ -227,13 +227,13 @@ API: `spki_der`/`parse_spki`, `pkcs8_der`/`parse_pkcs8`, `self_signed_cert`/
 
 В каталог `cert_dir()` пишутся три файла: `gost_key.der` (PKCS#8), `gost_cert.der`
 (X.509 DER) и `cert.pem` — PEM того же сертификата. `cert.pem` нужен не «для
-красоты»: `esign_pdf::check_pdf` → `trust::trusted_certificates` считает
+красоты»: `openesign_pdf::check_pdf` → `trust::trusted_certificates` считает
 `cert/cert.pem` корнем доверия для собственных подписей (ровно так устроен
 RSA-путь). Без него проверка своего же ГОСТ-PDF падала с
 «нет доверенных сертификатов: отсутствует cert/cert.pem» — это и поймал e2e-тест.
 
-Проверено на тулчейне 1.100.1: `cargo build -p esign-cli` → **Finished, EXIT=0**,
-затем живой прогон в изолированном `ESIGN_DATA_DIR`:
+Проверено на тулчейне 1.100.1: `cargo build -p openesign-cli` → **Finished, EXIT=0**,
+затем живой прогон в изолированном `OPENESIGN_DATA_DIR`:
 
 ```
 esign generate --algo gost2012-256     # gost_key.der, gost_cert.der, cert.pem
@@ -255,7 +255,7 @@ esign verify demo_signed.pdf
 
 ### 6.1 Сделано и проверено
 
-`third_party/pdf_signer` получил зависимость `gost2012` (path) и два изменения:
+`third_party/pdf_signer` получил зависимость `openesign-gost` (path) и два изменения:
 
 * **`src/crypto.rs`**: OID-константы ГОСТ/Стрибога; ветка Стрибог-256 в
   `digest_data`; ветка ГОСТ в `verify_signed_attrs` (OID подписи и хэша обязаны
@@ -278,15 +278,15 @@ esign verify demo_signed.pdf
 
 ### 6.2 Путь подписи PDF ГОСТ-ключом — закрыт
 
-Подписать PDF ГОСТ-ключом теперь можно штатным путём (`crates/esign-pdf/src/sign.rs`):
+Подписать PDF ГОСТ-ключом теперь можно штатным путём (`crates/openesign-pdf/src/sign.rs`):
 
-* `esign_core::gost::GostSigner` — ключ + сертификат в памяти; умеет
+* `openesign_core::gost::GostSigner` — ключ + сертификат в памяти; умеет
   `certificate_ders()` и `sign_attrs(attrs_der)` (Стрибог-256 + RFC 7091,
   результат `BE(s)‖BE(r)`); `from_cert_dir()` читает `gost_key.der`/`gost_cert.der`
   и **сверяет**, что сертификат соответствует ключу;
 * `GostExternal` — тонкая обёртка под `pdf_signer::ExternalSigner` (orphan rule:
   обёртка обязана быть локальной);
-* `esign_pdf::sign_one_gost(src, dst, cfg, invisible, allow_active)` —
+* `openesign_pdf::sign_one_gost(src, dst, cfg, invisible, allow_active)` —
   публичная точка входа; внутри тот же `sign_one_impl`, что у PKCS#12/токена,
   поэтому DocMDP, TSA, PAdES-уровни и журнал работают одинаково;
 * `SigningKey::Gost` — третий вариант ключа; в журнале пишется `algo=gost2012-256`;
@@ -297,9 +297,9 @@ esign verify demo_signed.pdf
 (см. §6.1 и `PATCHES.md`): digest-алгоритм Стрибог-256, алгоритм подписи
 `1.2.643.7.1.1.3.2`, хэш содержимого — Стрибог-256, а не SHA-256.
 
-E2E-тест `crates/esign-pdf/tests/gost_pdf.rs`:
+E2E-тест `crates/openesign-pdf/tests/gost_pdf.rs`:
 * `sign_and_verify_pdf_with_gost_key` — ГОСТ-ключ → подпись `tests/interop/demo.pdf`
-  → `esign_pdf::check_pdf`: ожидается `intact == true`, `trusted == true`
+  → `openesign_pdf::check_pdf`: ожидается `intact == true`, `trusted == true`
   (`matched_by == "ваш cert.pem"`) и `ok == true` — свой сертификат лежит
   в `cert/cert.pem`, потому и считается корнем доверия для своей подписи;
 * `tampered_gost_pdf_is_reported_broken` — порча байта в подписанном файле
@@ -309,7 +309,7 @@ E2E-тест `crates/esign-pdf/tests/gost_pdf.rs`:
 **Прогнано, зелёное** (тулчейн 1.100.1):
 
 ```
-cargo test -p esign-pdf --test gost_pdf
+cargo test -p openesign-pdf --test gost_pdf
     test tampered_gost_pdf_is_reported_broken ... ok
     test sign_and_verify_pdf_with_gost_key ... ok
     test result: ok. 2 passed; 0 failed
@@ -345,7 +345,7 @@ FUSE-разделе `/home/user` не завершалась часами. Ра�
    данных. Для УНЭП приемлемо и задокументировано в доке крейта; для УКЭП нужен
    сертифицированный носитель (PKCS#11).
 2. **Порядок октетов Стрибога** (§3.1) — главный риск интеропа с чужими системами.
-3. **`esign-core` целиком локально не прогонялся** — только `--lib gost::`
+3. **`openesign-core` целиком локально не прогонялся** — только `--lib gost::`
    (§3.3); полный `cargo test --locked` — в CI.
 4. **Полный прогон CLI-набора** (`batch`, `sign-file`, токен, `doctor`) локально
    не делался: собран и проверен живым прогоном только путь
@@ -360,14 +360,14 @@ FUSE-разделе `/home/user` не завершалась часами. Ра�
 
 ```bash
 cd /home/user/EZP-Rust
-cargo test -p gost2012            # 7 passed + doctest — работает локально
+cargo test -p openesign-gost            # 7 passed + doctest — работает локально
 
-# esign-core и pdf_signer требуют Rust >= 1.87 (keystore-core); в песочнице 1.85.1,
+# openesign-core и pdf_signer требуют Rust >= 1.87 (keystore-core); в песочнице 1.85.1,
 # поэтому либо rustup-тулчейн, либо CI:
 export PATH="$HOME/.cargo/bin:$PATH"          # rustc 1.100.1
-cargo test -p esign-core --lib gost::         # 6 passed
-cargo test -p esign-pdf --test gost_pdf       # 2 passed: sign → verify → tamper
-cargo build -p esign-cli                      # бинарь с --algo gost2012-256
+cargo test -p openesign-core --lib gost::         # 6 passed
+cargo test -p openesign-pdf --test gost_pdf       # 2 passed: sign → verify → tamper
+cargo build -p openesign-cli                      # бинарь с --algo gost2012-256
 
 # если линковка на FUSE-разделе «висит» (локальная песочница, не CI):
 #   CARGO_TARGET_DIR=/var/tmp/ezt CARGO_PROFILE_DEV_DEBUG=0 cargo test …
@@ -379,9 +379,9 @@ cd /home/user/glue_probe && cargo test        # 5 passed
 ```
 
 Изменённые файлы: `Cargo.toml`, `Cargo.lock` (gost2012 + его зависимости),
-`crates/esign-core/{Cargo.toml,src/lib.rs,src/gost.rs}`,
-`crates/esign-pdf/{src/lib.rs,src/sign.rs,tests/gost_pdf.rs}`,
-`crates/esign-cli/src/main.rs`, `crates/gost2012/` (новый),
+`crates/openesign-core/{Cargo.toml,src/lib.rs,src/gost.rs}`,
+`crates/openesign-pdf/{src/lib.rs,src/sign.rs,tests/gost_pdf.rs}`,
+`crates/openesign-cli/src/main.rs`, `crates/openesign-gost/` (новый),
 `third_party/pdf_signer/{Cargo.toml,Cargo.lock,src/crypto.rs,src/trust.rs,PATCHES.md}`,
 `docs/ZADACHA1_GOST.md`. Push не выполнялся, коммита тоже нет.
 
@@ -391,13 +391,13 @@ cd /home/user/glue_probe && cargo test        # 5 passed
 `.github/workflows/build-windows.yml` прочитаны ещё до начала работы; выводы,
 которые повлияли на ЗАДАЧУ 2:
 
-* CI выполняет `cargo test --locked` → обновлённый `Cargo.lock` (`gost2012`,
+* CI выполняет `cargo test --locked` → обновлённый `Cargo.lock` (`openesign-gost`,
   `num-bigint`, `streebog`, `zeroize`, `rand_core`) попал в коммит;
 * интероп гоняется через **pyHanko**, а он ГОСТ Р 34.10-2012 не поддерживает →
   арбитром для ГОСТ стала независимая реализация примитивов (`gostcrypto`), а
   шаги добавлены в `run_interop.sh` отдельным разделом G, не ломая A–F;
-* `run_interop.sh` принимает путь к бинарю (локально `target/debug/esign`,
-  в CI — `target/release/esign.exe`) — раздел G использует тот же параметр.
+* `run_interop.sh` принимает путь к бинарю (локально `target/debug/openesign`,
+  в CI — `target/release/openesign.exe`) — раздел G использует тот же параметр.
 
 Подробности, результаты прогонов и найденные различия форматов (`s‖r` против
 `r‖s`, `LE(x)‖LE(y)` против `BE(x)‖BE(y)`) — в `docs/ZADACHA2_INTEROP.md`.

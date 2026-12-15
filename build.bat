@@ -1,13 +1,13 @@
 @echo off
 chcp 65001 >nul
 setlocal
-title EZP — сборка
+title OpenESign — сборка
 
 REM ============================================================================
-REM  Сборка EZP (Rust) для Windows.  Запуск в PowerShell:  .\build.bat   (в cmd: build.bat)
+REM  Сборка OpenESign (Rust) для Windows.  Запуск в PowerShell:  .\build.bat   (в cmd: build.bat)
 REM
-REM    1) CLI  esign.exe           -> dist\esign-cli.exe
-REM    2) GUI  ESign (Tauri 2)      -> dist\ESign.exe (только бинарь; установщика нет —
+REM    1) CLI  openesign.exe        -> dist\OPENESIGN-cli.exe
+REM    2) GUI  OpenESign (Tauri 2)  -> dist\OPENESIGN.exe (только бинарь; установщика нет —
 REM                                   распространение в виде портативного zip, как в Release)
 REM
 REM  Требования: Rust (https://rustup.rs) и, для него, компилятор C++ из
@@ -50,19 +50,19 @@ echo Устанавливаю tauri-cli (один раз, 5-10 минут)...
 cargo install tauri-cli --version "^2" --locked
 if errorlevel 1 goto tauri_cli_failed
 :tauri_ok
-pushd crates\esign-gui
+pushd crates\openesign-gui
 cargo tauri build
 if errorlevel 1 (popd & goto gui_failed)
 popd
 
 if not exist dist mkdir dist
-copy /y target\release\esign.exe dist\esign-cli.exe >nul
-copy /y crates\esign-gui\target\release\esign-gui.exe dist\ESign.exe >nul
+copy /y target\release\openesign.exe dist\OPENESIGN-cli.exe >nul
+copy /y crates\openesign-gui\target\release\openesign-gui.exe dist\OPENESIGN.exe >nul
 echo.
 echo ============================================================
 echo  Готово:
-echo    dist\esign-cli.exe      - консольная утилита
-echo    dist\ESign.exe           - графическое приложение
+echo    dist\OPENESIGN-cli.exe   - консольная утилита
+echo    dist\OPENESIGN.exe       - графическое приложение
 echo    бандл/установщик не собирается (портативная версия)
 echo ============================================================
 pause
@@ -93,7 +93,7 @@ exit /b 1
 
 :gui_failed
 echo.
-echo Сборка GUI не удалась (см. сообщения выше). CLI уже собран: target\release\esign.exe
+echo Сборка GUI не удалась (см. сообщения выше). CLI уже собран: target\release\openesign.exe
 pause
 exit /b 1
 

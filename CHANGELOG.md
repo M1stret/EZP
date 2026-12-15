@@ -2,6 +2,16 @@
 
 ## Не выпущено
 
+* **Проект переименован: EZP → OpenESign (ломающее изменение).** Крейты —
+  `openesign-core`, `openesign-pdf`, `openesign-cli`, `openesign-gui`,
+  `openesign-gost`; команда — `openesign`; файлы портативной сборки —
+  `OPENESIGN.exe` и `OPENESIGN-cli.exe`; zip релиза —
+  `OpenESign-portable-windows-x64.zip`. Переменные окружения — `OPENESIGN_*`;
+  каталог данных — `%APPDATA%\OpenESign` / `~/.openesign`. Старые имена
+  продолжают работать: `ESIGN_*` читаются как fallback, существующий каталог
+  `%APPDATA%\ESign` подхватывается, если нового ещё нет. Vendored
+  `pdf_signer` не правился: зависимость объявлена как
+  `[dependencies.gost2012] package = "openesign-gost"`.
 * **Пароль на закрытый ГОСТ-ключ.** `gost_key.der` теперь может храниться
   зашифрованным (`EncryptedPrivateKeyInfo`: PBES2/PBKDF2-HMAC-SHA256/AES-256-CBC,
   400 000 итераций) — `esign generate --algo gost2012-256` спрашивает пароль, как
@@ -58,7 +68,7 @@
   `BN_lebin2bn`) требуют little-endian. Практическое следствие ошибки: ГОСТ-подписи
   не проходили проверку ни в одном CryptoPro-совместимом стеке —
   `openssl verify -check_ss_sig` и `openssl cms -verify` отвечали
-  `signature mismatch`. Исправлено в `crates/gost2012` (`digest_to_e`), KAT §7 и
+  `signature mismatch`. Исправлено в `crates/openesign-gost` (`digest_to_e`), KAT §7 и
   E2E-KAT обновлены, в интероп-стенде появился адаптер для `gostcrypto` (он
   использует ту же неверную конвенцию).
 * **Третий арбитр в CI.** Новый workflow `.github/workflows/gost-interop.yml`:
@@ -97,7 +107,7 @@
   сохранял ничего (штамп на документе оказывался без логотипа и не там, где его
   ставили). Теперь GUI округляет все целочисленные поля (`stamp_box`, `key_size`,
   `valid_days`, `stamp_font_size`, `stamp_leading`, `stamp_logo_height`,
-  `stamp_page`), а `esign-core` принимает дробные `stamp_box` и округляет сам
+  `stamp_page`), а `openesign-core` принимает дробные `stamp_box` и округляет сам
   (регрессионный тест в `config::tests`).
 
 ## v0.1.0 — первый публичный выпуск (2026-12-10)
@@ -116,4 +126,4 @@ EZP переписан на Rust с нуля: подпись и проверка
 * Журнал подписей (SQLite, SHA-256 хеш-цепочка) с командой очистки.
 * Распространение — только портативная версия Windows: установщика нет.
   Релиз по тегу `v*` содержит `ESign-portable-windows-x64.zip` и `checksums.txt`;
-  внутри архива `ESign.exe` (окно) и `esign-cli.exe` (консоль) — раздельные имена.
+  внутри архива `ESign.exe` (окно) и `openesign-cli.exe` (консоль) — раздельные имена.

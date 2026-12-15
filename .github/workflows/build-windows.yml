@@ -1,8 +1,8 @@
 name: Build Windows .exe
 
 # Собирает на сервере GitHub (Windows runner) готовые файлы для любого ПК:
-#   esign-cli-windows-x64/esign.exe   — консольная утилита (без зависимостей)
-#   ESign-portable-windows-x64/       — портативная графическая сборка (GUI + CLI +
+#   openesign-cli-windows-x64/        — консольная утилита (без зависимостей)
+#   OpenESign-portable-windows-x64/   — портативная графическая сборка (GUI + CLI +
 #                                       portable.txt; данные — в data\ рядом с exe).
 #                                       Установщика нет — единственная форма распространения.
 # Результат: вкладка Actions → последний запуск → Artifacts.
@@ -33,7 +33,7 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
 
-      - name: Build CLI (esign-core, esign-pdf, esign-cli)
+      - name: Build CLI (openesign-core, openesign-pdf, openesign-cli)
         run: cargo build --release
 
       - name: Rust tests
@@ -60,38 +60,38 @@ jobs:
 
       - name: Interop Rust ↔ Python (+ ГОСТ, раздел G)
         shell: bash
-        run: bash tests/interop/run_interop.sh "$(cygpath -u "$GITHUB_WORKSPACE")/target/release/esign.exe" "$PYAPP/esign"
+        run: bash tests/interop/run_interop.sh "$(cygpath -u "$GITHUB_WORKSPACE")/target/release/openesign.exe" "$PYAPP/esign"
 
       - name: Install tauri-cli
         run: cargo install tauri-cli --version "^2" --locked
 
       - name: Build GUI (Tauri 2, без бандла — только бинарь)
-        working-directory: crates/esign-gui
+        working-directory: crates/openesign-gui
         run: cargo tauri build --no-bundle
 
       - name: Collect artifacts
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path out\esign-cli-windows-x64, out\ESign-portable-windows-x64 | Out-Null
-          Copy-Item target\release\esign.exe out\esign-cli-windows-x64\
+          New-Item -ItemType Directory -Force -Path out\openesign-cli-windows-x64, out\OpenESign-portable-windows-x64 | Out-Null
+          Copy-Item target\release\openesign.exe out\openesign-cli-windows-x64\
           # портативная версия — единственная графическая сборка: GUI + CLI + маркер portable.txt
           # (данные в data\ рядом с exe). Установщика нет.
-          Copy-Item crates\esign-gui\target\release\esign-gui.exe out\ESign-portable-windows-x64\ESign.exe
-          Copy-Item target\release\esign.exe out\ESign-portable-windows-x64\esign-cli.exe
-          Copy-Item assets\portable\portable.txt out\ESign-portable-windows-x64\
-          Copy-Item assets\portable\README_PORTABLE.txt out\ESign-portable-windows-x64\
-          # На Windows файловые системы без учёта регистра: ESign.exe и esign.exe — один и
-          # тот же файл. Поэтому CLI в портативной папке называется esign-cli.exe.
-          # Контроль: ESign.exe — это GUI (подсистема 2) и НЕ совпадает с CLI.
-          $gui = 'out\ESign-portable-windows-x64\ESign.exe'
-          $cli = 'out\ESign-portable-windows-x64\esign-cli.exe'
+          Copy-Item crates\openesign-gui\target\release\openesign-gui.exe out\OpenESign-portable-windows-x64\OPENESIGN.exe
+          Copy-Item target\release\openesign.exe out\OpenESign-portable-windows-x64\OPENESIGN-cli.exe
+          Copy-Item assets\portable\portable.txt out\OpenESign-portable-windows-x64\
+          Copy-Item assets\portable\README_PORTABLE.txt out\OpenESign-portable-windows-x64\
+          # На Windows имена файлов регистронезависимы, поэтому GUI и CLI названы
+          # по-разному: OPENESIGN.exe и OPENESIGN-cli.exe.
+          # Контроль: OPENESIGN.exe — это GUI (подсистема 2) и НЕ совпадает с CLI.
+          $gui = 'out\OpenESign-portable-windows-x64\OPENESIGN.exe'
+          $cli = 'out\OpenESign-portable-windows-x64\OPENESIGN-cli.exe'
           if ((Get-FileHash $gui -Algorithm SHA256).Hash -eq (Get-FileHash $cli -Algorithm SHA256).Hash) {
-            throw "ESign.exe совпадает с CLI — GUI не попал в портативную папку"
+            throw "OPENESIGN.exe совпадает с CLI — GUI не попал в портативную папку"
           }
           $b = [IO.File]::ReadAllBytes($gui)
           $pe = [BitConverter]::ToInt32($b, 0x3c)
           $subsystem = [BitConverter]::ToUInt16($b, $pe + 24 + 68)
-          if ($subsystem -ne 2) { throw "ESign.exe: подсистема $subsystem (ожидалось 2 = GUI)" }
+          if ($subsystem -ne 2) { throw "OPENESIGN.exe: подсистема $subsystem (ожидалось 2 = GUI)" }
           Get-ChildItem -Recurse out | Select-Object FullName, Length
 
       # Подпись кодовым сертификатом — ТОЛЬКО для тегов и только если заданы секреты
@@ -118,9 +118,9 @@ jobs:
           if (-not $signtool) { throw "signtool.exe не найден в Windows SDK" }
           Write-Host "signtool: $($signtool.FullName)"
           $files = @(
-            'out\esign-cli-windows-x64\esign.exe',
-            'out\ESign-portable-windows-x64\esign-cli.exe',
-            'out\ESign-portable-windows-x64\ESign.exe'
+            'out\openesign-cli-windows-x64\openesign.exe',
+            'out\OpenESign-portable-windows-x64\OPENESIGN-cli.exe',
+            'out\OpenESign-portable-windows-x64\OPENESIGN.exe'
           )
           foreach ($f in $files) {
             if (-not (Test-Path $f)) { Write-Host "пропускаю отсутствующий $f"; continue }
@@ -133,26 +133,26 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         run: |
-          Compress-Archive -Path out\ESign-portable-windows-x64\* -DestinationPath out\ESign-portable-windows-x64.zip -Force
-          Get-Item out\ESign-portable-windows-x64.zip | Select-Object FullName, Length
+          Compress-Archive -Path out\OpenESign-portable-windows-x64\* -DestinationPath out\OpenESign-portable-windows-x64.zip -Force
+          Get-Item out\OpenESign-portable-windows-x64.zip | Select-Object FullName, Length
 
       - uses: actions/upload-artifact@v4
         with:
-          name: esign-cli-windows-x64
-          path: out/esign-cli-windows-x64
+          name: openesign-cli-windows-x64
+          path: out/openesign-cli-windows-x64
           if-no-files-found: error
 
       - uses: actions/upload-artifact@v4
         with:
-          name: ESign-portable-windows-x64
-          path: out/ESign-portable-windows-x64
+          name: OpenESign-portable-windows-x64
+          path: out/OpenESign-portable-windows-x64
           if-no-files-found: error
 
       - name: Checksums (SHA-256) для релиза
         if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         run: |
-          $files = @('out\ESign-portable-windows-x64.zip')
+          $files = @('out\OpenESign-portable-windows-x64.zip')
           $lines = foreach ($f in $files) {
             '{0}  {1}' -f (Get-FileHash $f -Algorithm SHA256).Hash.ToLower(), (Split-Path $f -Leaf)
           }
@@ -174,5 +174,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $tag = "${{ github.ref_name }}"
-          if (-not (gh release view $tag 2>$null)) { gh release create $tag --generate-notes --title "EZP $tag" }
-          gh release upload $tag out\ESign-portable-windows-x64.zip out\checksums.txt --clobber
+          if (-not (gh release view $tag 2>$null)) { gh release create $tag --generate-notes --title "OpenESign $tag" }
+          gh release upload $tag out\OpenESign-portable-windows-x64.zip out\checksums.txt --clobber

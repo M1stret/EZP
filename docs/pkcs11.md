@@ -47,7 +47,7 @@ esign token-info --token <модуль> [--slot N] [--login] [--json]
 * `--cert` — файл (PEM или DER) с сертификатом, если на токене сертификата нет.
   В PEM можно указать цепочку (лист первым, затем промежуточные).
 
-Где взять PIN: переменная `ESIGN_TOKEN_PIN` или интерактивный ввод без эха.
+Где взять PIN: переменная `OPENESIGN_TOKEN_PIN` или интерактивный ввод без эха.
 PIN **никогда** не принимается аргументом командной строки (он попал бы в
 историю шелла и `ps`), не сохраняется в `config.json` и не пишется в журнал.
 Как и пароль ключа, PIN живёт только в памяти процесса (`mlock` + зануление).
@@ -162,7 +162,7 @@ PKCS#11: /var/tmp/softhsm-inst/lib/softhsm/libsofthsm2.so
      отпечаток SHA-256: 1234 5678 …
   (с --login покажу метки закрытых ключей)
 
-$ esign token-info --token … --login     # с входом по ESIGN_TOKEN_PIN
+$ esign token-info --token … --login     # с входом по OPENESIGN_TOKEN_PIN
   закрытые ключи:
    - ezp-e2e-rsa (RSA)
    - ezp-e2e-ec (EC)
@@ -195,13 +195,13 @@ export SOFTHSM2_CONF=/var/tmp/softhsm2.conf
 ```
 
 Ключи и самоподписанный сертификат сгенерирует интеграционный тест
-(`crates/esign-core/tests/pkcs11_softhsm.rs`) — но **только на отдельном
+(`crates/openesign-core/tests/pkcs11_softhsm.rs`) — но **только на отдельном
 тестовом токене**:
 
 ```bash
 export ESIGN_TEST_PKCS11_MODULE=/var/tmp/softhsm-inst/lib/softhsm/libsofthsm2.so
 export ESIGN_TEST_PKCS11_PIN=87654321
-cargo test -p esign-core --test pkcs11_softhsm -- --nocapture
+cargo test -p openesign-core --test pkcs11_softhsm -- --nocapture
 ```
 
 Без `ESIGN_TEST_PKCS11_MODULE` тест пропускается (так он ведёт себя на CI).
@@ -213,7 +213,7 @@ cargo test -p esign-core --test pkcs11_softhsm -- --nocapture
 `doctor` сможет подсказать проблему с модулем, если вы укажете его:
 
 ```bash
-export ESIGN_TOKEN_MODULE=/путь/к/libsofthsm2.so   # только инвентаризация, без PIN
+export OPENESIGN_TOKEN_MODULE=/путь/к/libsofthsm2.so   # только инвентаризация, без PIN
 esign doctor          # покажет: PKCS#11: ✓ … — слотов с токеном: N, сертификатов: M
 ```
 

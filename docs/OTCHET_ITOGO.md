@@ -11,7 +11,7 @@
 
 ## 0. Коротко
 
-* ГОСТ Р 34.10-2012-256 и Стрибог-256 реализованы на чистом Rust (`crates/gost2012`),
+* ГОСТ Р 34.10-2012-256 и Стрибог-256 реализованы на чистом Rust (`crates/openesign-gost`),
   ГОСТ-подпись есть в сертификате, CMS/PKCS#7 и PDF (PAdES B-B), CLI умеет
   `--algo gost2012-256` для `generate`, `sign`, `sign-file`.
 * Подпись проверяется **тремя независимыми реализациями**: наш `verify`,
@@ -27,10 +27,10 @@
 
 | № | Требование | Статус | Чем подтверждено |
 |---|---|---|---|
-| З1.1 | Примитивы: Стрибог-256, ГОСТ Р 34.10-2012-256, сериализация ключей | **готово** | `cargo test -p gost2012` → 7/7 (+doctest); KAT RFC 6986 §10.2.2 (M2), RFC 7091 §7 (подпись и проверка), RFC 9215 D.2 (ключ) |
-| З1.2 | ГОСТ PKIX: SPKI, самоподписанный сертификат по RFC 9215 | **готово** | `esign-core/src/gost.rs`, тесты `spki_roundtrip_and_profile`, `self_signed_cert_verifies`; разбор сертификата `openssl x509 -engine gost` |
+| З1.1 | Примитивы: Стрибог-256, ГОСТ Р 34.10-2012-256, сериализация ключей | **готово** | `cargo test -p openesign-gost` → 7/7 (+doctest); KAT RFC 6986 §10.2.2 (M2), RFC 7091 §7 (подпись и проверка), RFC 9215 D.2 (ключ) |
+| З1.2 | ГОСТ PKIX: SPKI, самоподписанный сертификат по RFC 9215 | **готово** | `openesign-core/src/gost.rs`, тесты `spki_roundtrip_and_profile`, `self_signed_cert_verifies`; разбор сертификата `openssl x509 -engine gost` |
 | З1.3 | ГОСТ CMS/PKCS#7: `.sig` и CMS внутри PDF | **готово** | `detached_cms_roundtrip`, `cms_has_signed_attributes_and_streebog_oids`; `openssl cms -verify` |
-| З1.4 | Ветки ГОСТ в `pdf_signer`, включая `trust.rs::verify_signature` | **готово** | `cargo test -p esign-pdf --test gost_pdf`; `verify_gost` в `third_party/pdf_signer/src/trust.rs` |
+| З1.4 | Ветки ГОСТ в `pdf_signer`, включая `trust.rs::verify_signature` | **готово** | `cargo test -p openesign-pdf --test gost_pdf`; `verify_gost` в `third_party/pdf_signer/src/trust.rs` |
 | З1.5 | CLI `--algo gost2012-256` для `generate` и `sign` | **готово** | живой прогон `generate → sign → verify → sign-file → verify-file` |
 | З1.6 | Отчёт по Задаче 1 | **готово** | `docs/ZADACHA1_GOST.md` |
 | З2.1 | Независимая проверка ГОСТ-подписи PDF и `.sig` | **готово** | раздел G стенда (`gostcrypto`) + третий арбитр (`gost-engine`) |
@@ -68,7 +68,7 @@
 
 | Арбитр | Что проверяет | Чем ценен / чего не видит |
 |---|---|---|
-| Наш `gost2012::verify` | арифметику подписи в своих конвенциях | не видит ошибок конвенций: «сам себя» проверяет |
+| Наш `openesign_gost::verify` | арифметику подписи в своих конвенциях | не видит ошибок конвенций: «сам себя» проверяет |
 | `gostcrypto` (Python) | ОИДы, структуру CMS, Стрибог, подпись, доверие | **использует ту же неверную конвенцию α**, поэтому был зелёным при сломанной подписи |
 | OpenSSL + `gost-engine` | то же, но на эталонной реализации, которую используют российские PKI-стеки | требует сборки из исходников; зато именно он определяет, примут ли подпись «в чужой системе» |
 | `pyHanko` | иностранные алгоритмы (RSA, ECDSA, SHA-1/PSS) | ГОСТ не умеет — для ГОСТ-части не арбитр |
@@ -86,7 +86,7 @@
 | α читался как big-endian | `openssl verify -check_ss_sig` и `openssl cms -verify` → `signature mismatch` (`gost_ec_sign.c:597`); подпись не принимал ни один CryptoPro-совместимый стек | `digest_to_e` → `from_bytes_le`; KAT §7 и E2E-KAT переведены на LE; адаптер для `gostcrypto` (`ZADACHA2_INTEROP.md` §10–11) |
 | ГОСТ-сертификат с пустым CN | `common_name` из `config.json` мог быть пустым → `CN=` с пустым значением | пустой/пробельный CN отвергается в `self_signed_cert`, CLI отвечает кодом 2 с подсказкой |
 | ГОСТ-сертификат содержал только CN | организация, страна, регион, город из `config.json` молча игнорировались (в RSA-пути они попадают в DN) | DN собирается из тех же полей, что и в RSA-пути (`C, ST, L, O, OU, CN`); C — PrintableString с проверкой (RFC 5280 §4.1.2.4) |
-| Мьютекс каталога данных в тестах | `ESIGN_DATA_DIR` — переменная процесса, параллельные тесты мешали друг другу | `DATA_DIR_LOCK` в `gost_pdf.rs` |
+| Мьютекс каталога данных в тестах | `OPENESIGN_DATA_DIR` — переменная процесса, параллельные тесты мешали друг другу | `DATA_DIR_LOCK` в `gost_pdf.rs` |
 | Сборка `gost-engine` в CI | `no such engine`: `$GITHUB_ENV` действует только для последующих шагов | `OPENSSL_ENGINES=…` задаётся явно в том же шаге |
 | Арбитраж обрывался на первой ошибке | неудача по α скрывала проверки `.sig` и PDF | каждая проверка независима, `[ok]`/`[FAIL]` + сводка |
 
@@ -102,7 +102,7 @@
 
 Оба запускаются на `push` в `main`, на PR и (Windows) на теги `v*`.
 
-Релизы **v0.1.3–v0.1.5**: `ESign-portable-windows-x64.zip` (13.1 МБ: `ESign.exe`, `esign-cli.exe`,
+Релизы **v0.1.3–v0.1.5**: `ESign-portable-windows-x64.zip` (13.1 МБ: `ESign.exe`, `openesign-cli.exe`,
 `portable.txt`, `README_PORTABLE.txt`) + `checksums.txt`; SHA-256 архива сверен вручную.
 
 ---
@@ -112,10 +112,10 @@
 ### 6.1. Тесты
 
 ```bash
-cargo test -p gost2012                       # 7/7: Стрибог, RFC 7091 §7, RFC 9215 D.2, E2E
-cargo test -p esign-core --lib gost::        # PKIX/CMS; в т.ч. отказ при пустом CN
-cargo test -p esign-pdf --test gost_pdf      # подпись → проверка → порча
-ESIGN_INTEROP_ONLY=gost bash tests/interop/run_interop.sh <путь-к-esign>   # раздел G
+cargo test -p openesign-gost                       # 7/7: Стрибог, RFC 7091 §7, RFC 9215 D.2, E2E
+cargo test -p openesign-core --lib gost::        # PKIX/CMS; в т.ч. отказ при пустом CN
+cargo test -p openesign-pdf --test gost_pdf      # подпись → проверка → порча
+OPENESIGN_INTEROP_ONLY=gost bash tests/interop/run_interop.sh <путь-к-openesign>   # раздел G
 ```
 
 ### 6.2. Живой прогон ГОСТ-подписи
@@ -153,7 +153,7 @@ openssl cms -verify -engine gost -binary -inform DER -in any.bin.sig -content an
   Сочетание `--algo gost2012-256` и `--token` **падает явно** (код 2), а не
   игнорируется.
 * **512 бит — только примитивы.** ГОСТ Р 34.10-2012-512 и Стрибог-512 реализованы
-  в `crates/gost2012` (подпись/проверка, ключи, `512-paramSetA`), сверены с
+  в `crates/openesign-gost` (подпись/проверка, ключи, `512-paramSetA`), сверены с
   `gostcrypto` двусторонним интеропом, но в сертификатах, CMS и CLI пока
   используется только 256-битный набор; другие наборы параметров
   (`paramSetB/C/D`) не реализованы.

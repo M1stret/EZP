@@ -1,22 +1,22 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/gost2012",
-    "crates/esign-core",
-    "crates/esign-pdf",
-    "crates/esign-cli",
+    "crates/openesign-gost",
+    "crates/openesign-core",
+    "crates/openesign-pdf",
+    "crates/openesign-cli",
     # GUI собирается отдельно на Windows (нужен WebView2):
-    #   cargo build -p esign-gui
+    #   cargo build -p openesign-gui
     # В workspace по умолчанию не входит, чтобы `cargo build` в Linux-песочнице
     # не требовал webkit2gtk.
 ]
 default-members = [
-    "crates/gost2012",
-    "crates/esign-core",
-    "crates/esign-pdf",
-    "crates/esign-cli",
+    "crates/openesign-gost",
+    "crates/openesign-core",
+    "crates/openesign-pdf",
+    "crates/openesign-cli",
 ]
-exclude = ["crates/esign-gui", "third_party/pdf_signer"]
+exclude = ["crates/openesign-gui", "third_party/pdf_signer"]
 
 [workspace.package]
 edition = "2021"

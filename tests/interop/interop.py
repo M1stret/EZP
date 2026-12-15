@@ -203,14 +203,14 @@ def _gost_scalar_be(data_dir: Path) -> bytes:
     `cert.pfx` в RSA-пути). Второй вид расшифровываем здесь независимо от Rust —
     это и есть проверка, что контейнер стандартный и читается чужой
     реализацией (asn1crypto + cryptography, без участия нашего кода).
-    Пароль берётся из `ESIGN_KEY_PASSWORD`, как у CLI.
+    Пароль берётся из `OPENESIGN_KEY_PASSWORD`, как у CLI.
     """
     der = (cert_dir(data_dir) / "gost_key.der").read_bytes()
     if der[-34:-32] != b"\x04\x20":
-        password = os.environ.get("ESIGN_KEY_PASSWORD", "")
+        password = os.environ.get("OPENESIGN_KEY_PASSWORD", "")
         if not password:
             raise SystemExit(
-                "GOST_SIGN_FAIL: gost_key.der зашифрован, а ESIGN_KEY_PASSWORD не задан"
+                "GOST_SIGN_FAIL: gost_key.der зашифрован, а OPENESIGN_KEY_PASSWORD не задан"
             )
         der = _decrypt_pbes2(der, password)
         if der[-34:-32] != b"\x04\x20":

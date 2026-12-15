@@ -45,8 +45,8 @@ jobs:
       # держим в исходном виде, чтобы не размывать локальные патчи (PATCHES.md).
       - name: Форматирование (cargo fmt --check)
         run: |
-          cargo fmt -p gost2012 -p esign-core -p esign-pdf -p esign-cli -- --check
-          cargo fmt --manifest-path crates/esign-gui/Cargo.toml -- --check
+          cargo fmt -p openesign-gost -p openesign-core -p openesign-pdf -p openesign-cli -- --check
+          cargo fmt --manifest-path crates/openesign-gui/Cargo.toml -- --check
 
       - name: Статический анализ (cargo clippy -D warnings)
         run: cargo clippy --all-targets --locked -- -D warnings

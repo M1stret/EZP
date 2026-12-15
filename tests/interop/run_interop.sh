@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Интероперабельность Rust ↔ Python (этап 0 плана миграции).
 #
-#   tests/interop/run_interop.sh [путь-к-esign] [путь-к-Python-версии]
+#   tests/interop/run_interop.sh [путь-к-openesign] [путь-к-Python-версии]
 #
 # Проверяется:
 #   A. Rust создаёт ключ → Rust подписывает PDF и .sig → Python (pyHanko/cryptography) проверяет;
@@ -16,13 +16,13 @@
 #      арбитр — gostcrypto, отдельная реализация ГОСТ 34.10-2012/34.11-2012.
 #      Обратное направление тоже есть: Python собирает CMS (asn1crypto+gostcrypto)
 #      и подписывает ГОСТ-ключом → Rust verify-file должен её принять.
-#      Только этот раздел: ESIGN_INTEROP_ONLY=gost bash tests/interop/run_interop.sh …
+#      Только этот раздел: OPENESIGN_INTEROP_ONLY=gost bash tests/interop/run_interop.sh …
 # Ничего в репозитории не меняется: все файлы — во временном каталоге.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
-SIGN="${1:-$ROOT/target/debug/esign}"
+SIGN="${1:-$ROOT/target/debug/openesign}"
 PYAPP_SRC="${2:-/home/user/EZP/esign}"
 # Windows Git Bash: setup-python даёт `python`, `python3` может отсутствовать
 if command -v python3 >/dev/null 2>&1; then PYTHON=python3; else PYTHON=python; fi
@@ -33,9 +33,9 @@ WORK="$(mktemp -d -t ezp-interop-XXXXXX)"
 trap 'echo "каталог: $WORK"' EXIT
 
 export PYTHONUTF8=1  # Windows: stdout — UTF-8, иначе Cyrillic в print() падает с cp1252 UnicodeEncodeError
-export ESIGN_KEY_PASSWORD="$PW"
-export ESIGN_DATA_DIR="$WORK/rustdata"
-mkdir -p "$ESIGN_DATA_DIR"
+export OPENESIGN_KEY_PASSWORD="$PW"
+export OPENESIGN_DATA_DIR="$WORK/rustdata"
+mkdir -p "$OPENESIGN_DATA_DIR"
 
 step() { printf '\n\033[1;34m== %s\033[0m\n' "$*"; }
 fail() { printf '\033[1;31mИНТЕРОП: ПРОВАЛЕНО на шаге: %s\033[0m\n' "$*"; exit 1; }
@@ -55,16 +55,16 @@ section_g() {
  "country": "RU", "valid_days": 365, "output_dir": "cert", "tsa_url": "",
  "pades_lta": false, "invisible_signature": false, "docmdp_no_changes": true}
 EOF
-  ESIGN_DATA_DIR="$GDATA" "$SIGN" generate --algo gost2012-256 || fail "G1 rust generate gost"
+  OPENESIGN_DATA_DIR="$GDATA" "$SIGN" generate --algo gost2012-256 || fail "G1 rust generate gost"
   for f in gost_key.der gost_cert.der cert.pem; do
     [ -s "$GDATA/cert/$f" ] || fail "G1 нет файла cert/$f"
   done
   echo "  ключ, сертификат и cert.pem (корень доверия) на месте"
 
   step "G2. Rust: sign --algo gost2012-256 → Rust: verify"
-  ESIGN_DATA_DIR="$GDATA" "$SIGN" sign "$HERE/demo.pdf" "$WORK/gost_signed.pdf" \
+  OPENESIGN_DATA_DIR="$GDATA" "$SIGN" sign "$HERE/demo.pdf" "$WORK/gost_signed.pdf" \
     --algo gost2012-256 --invisible || fail "G2 rust sign gost"
-  ESIGN_DATA_DIR="$GDATA" "$SIGN" verify "$WORK/gost_signed.pdf" || fail "G2 rust self-verify gost"
+  OPENESIGN_DATA_DIR="$GDATA" "$SIGN" verify "$WORK/gost_signed.pdf" || fail "G2 rust self-verify gost"
 
   step "G3. Python (gostcrypto): независимая проверка ГОСТ-подписи PDF"
   set +e
@@ -94,7 +94,7 @@ b[start + length // 2] ^= 0xFF
 p.write_bytes(bytes(b))
 PYEOF
   set +e
-  ESIGN_DATA_DIR="$GDATA" "$SIGN" verify "$WORK/gost_broken.pdf" >"$WORK/g4_rust.log" 2>&1
+  OPENESIGN_DATA_DIR="$GDATA" "$SIGN" verify "$WORK/gost_broken.pdf" >"$WORK/g4_rust.log" 2>&1
   RUST_RC=$?
   PYOUT=$($PY verify-gost-pdf "$WORK/gost_broken.pdf" "$GDATA" 2>&1)
   PY_RC=$?
@@ -107,10 +107,10 @@ PYEOF
 
   step "G5. Отсоединённая подпись: Rust sign-file --algo gost2012-256 → Python"
   printf 'interop: ГОСТ-подпись файла\n' > "$WORK/gost_doc.txt"
-  ESIGN_DATA_DIR="$GDATA" "$SIGN" sign-file "$WORK/gost_doc.txt" --algo gost2012-256 \
+  OPENESIGN_DATA_DIR="$GDATA" "$SIGN" sign-file "$WORK/gost_doc.txt" --algo gost2012-256 \
     || fail "G5 rust sign-file gost"
   [ -s "$WORK/gost_doc.txt.sig" ] || fail "G5 не создан .sig"
-  ESIGN_DATA_DIR="$GDATA" "$SIGN" verify-file "$WORK/gost_doc.txt" "$WORK/gost_doc.txt.sig" \
+  OPENESIGN_DATA_DIR="$GDATA" "$SIGN" verify-file "$WORK/gost_doc.txt" "$WORK/gost_doc.txt.sig" \
     || fail "G5 rust verify-file gost"
   set +e
   $PY verify-gost-sig "$WORK/gost_doc.txt" "$WORK/gost_doc.txt.sig" "$GDATA"
@@ -125,7 +125,7 @@ PYEOF
   step "G6. Порча файла: .sig перестаёт сходиться у обеих сторон"
   printf 'interop: ГОСТ-подпись файла (изменено)\n' > "$WORK/gost_doc.txt"
   set +e
-  ESIGN_DATA_DIR="$GDATA" "$SIGN" verify-file "$WORK/gost_doc.txt" "$WORK/gost_doc.txt.sig" \
+  OPENESIGN_DATA_DIR="$GDATA" "$SIGN" verify-file "$WORK/gost_doc.txt" "$WORK/gost_doc.txt.sig" \
     >/dev/null 2>&1
   RUST_RC=$?
   $PY verify-gost-sig "$WORK/gost_doc.txt" "$WORK/gost_doc.txt.sig" "$GDATA" >/dev/null 2>&1
@@ -148,12 +148,12 @@ PYEOF
   elif [ "$RC" -ne 0 ]; then
     fail "G7 python sign-gost-sig"
   else
-    ESIGN_DATA_DIR="$GDATA" "$SIGN" verify-file "$WORK/gost_py.txt" "$WORK/gost_py.txt.sig" \
+    OPENESIGN_DATA_DIR="$GDATA" "$SIGN" verify-file "$WORK/gost_py.txt" "$WORK/gost_py.txt.sig" \
       || fail "G7 rust verify-file python gost sig (направление Python → Rust)"
     step "G8. Порча файла: Python-подпись перестаёт сходиться у Rust"
     printf 'interop: ГОСТ-подпись файла из Python (изменено)\n' > "$WORK/gost_py.txt"
     set +e
-    ESIGN_DATA_DIR="$GDATA" "$SIGN" verify-file "$WORK/gost_py.txt" "$WORK/gost_py.txt.sig" \
+    OPENESIGN_DATA_DIR="$GDATA" "$SIGN" verify-file "$WORK/gost_py.txt" "$WORK/gost_py.txt.sig" \
       >/dev/null 2>&1
     RC=$?
     set -e
@@ -163,14 +163,14 @@ PYEOF
 }
 
 # Только ГОСТ-раздел — локальная проверка, когда нет pyHanko/Python-версии.
-if [ "${ESIGN_INTEROP_ONLY:-}" = "gost" ]; then
+if [ "${OPENESIGN_INTEROP_ONLY:-}" = "gost" ]; then
   section_g
   exit 0
 fi
 
 # ---------------------------------------------------------------- A. Rust → Python
 step "A1. Rust: generate (RSA-3072, PKCS#12 PBES2/AES-256, 400k итераций)"
-cat > "$ESIGN_DATA_DIR/config.json" <<EOF
+cat > "$OPENESIGN_DATA_DIR/config.json" <<EOF
 {"common_name": "Тестов Тест Тестович", "title": "Инженер", "organization": "ООО «Тест»",
  "unit": "", "country": "RU", "region": "Московская обл.", "city": "Москва",
  "email": "test@example.invalid", "key_size": 3072, "valid_days": 365, "output_dir": "cert",
@@ -188,33 +188,33 @@ step "A2. Rust: sign demo.pdf (видимый штамп, B-B)"
 "$SIGN" verify "$WORK/rust_signed.pdf" || fail "A2 rust self-verify"
 
 step "A3. Python (pyHanko): проверка Rust-подписи"
-$PY verify-pdf "$WORK/rust_signed.pdf" "$ESIGN_DATA_DIR" || fail "A3 pyhanko verify rust pdf"
+$PY verify-pdf "$WORK/rust_signed.pdf" "$OPENESIGN_DATA_DIR" || fail "A3 pyhanko verify rust pdf"
 
 step "A4. Rust: sign-file → .sig; Python (cryptography) проверяет"
 cp "$HERE/demo.pdf" "$WORK/doc.pdf"
 "$SIGN" sign-file "$WORK/doc.pdf" || fail "A4 rust sign-file"
-$PY verify-sig "$WORK/doc.pdf" "$WORK/doc.pdf.sig" "$ESIGN_DATA_DIR" || fail "A4 python verify rust sig"
+$PY verify-sig "$WORK/doc.pdf" "$WORK/doc.pdf.sig" "$OPENESIGN_DATA_DIR" || fail "A4 python verify rust sig"
 
 # ---------------------------------------------------------------- B. Python → Rust
 step "B1. Python: generate_cert.py (тот же формат PKCS#12, что у пользователей)"
 cp -r "$PYAPP_SRC" "$WORK/pyapp"
 rm -rf "$WORK/pyapp/cert" "$WORK/pyapp/cert_archive_"* "$WORK/pyapp/audit.db"
-( cd "$WORK/pyapp" && ESIGN_KEY_PASSWORD="$PW" "$PYTHON" generate_cert.py ) || fail "B1 python generate_cert"
+( cd "$WORK/pyapp" && OPENESIGN_KEY_PASSWORD="$PW" "$PYTHON" generate_cert.py ) || fail "B1 python generate_cert"
 
 step "B2. Rust: читает Python-овский cert.pfx (cert-info + подпись)"
-RUSTDATA_PY="$ESIGN_DATA_DIR"
-export ESIGN_DATA_DIR="$WORK/pyapp"
+RUSTDATA_PY="$OPENESIGN_DATA_DIR"
+export OPENESIGN_DATA_DIR="$WORK/pyapp"
 "$SIGN" cert-info || fail "B2 rust cert-info on python pfx"
 "$SIGN" sign "$HERE/demo.pdf" "$WORK/rust_signed_with_pykey.pdf" || fail "B2 rust sign with python pfx"
 "$SIGN" sign-file "$WORK/doc.pdf" || fail "B2 rust sign-file with python pfx"
 cp "$WORK/doc.pdf.sig" "$WORK/rust_sig_with_pykey.sig"
 $PY verify-pdf "$WORK/rust_signed_with_pykey.pdf" "$WORK/pyapp" || fail "B2 pyhanko verify"
 $PY verify-sig "$WORK/doc.pdf" "$WORK/rust_sig_with_pykey.sig" "$WORK/pyapp" || fail "B2 python verify sig"
-export ESIGN_DATA_DIR="$RUSTDATA_PY"
+export OPENESIGN_DATA_DIR="$RUSTDATA_PY"
 
 step "B3. Python (pyHanko) подписывает → Rust проверяет"
 $PY sign-pdf "$HERE/demo.pdf" "$WORK/py_signed.pdf" "$WORK/pyapp" "$PW" || fail "B3 pyhanko sign"
-export ESIGN_DATA_DIR="$WORK/pyapp"
+export OPENESIGN_DATA_DIR="$WORK/pyapp"
 "$SIGN" verify "$WORK/py_signed.pdf" || fail "B3 rust verify pyhanko pdf"
 
 step "B4. Python (cryptography, NoAttributes) .sig → Rust проверяет"
@@ -222,17 +222,17 @@ cp "$HERE/demo.pdf" "$WORK/py_doc.pdf"
 rm -f "$WORK/py_doc.pdf.sig"
 $PY sign-file "$WORK/py_doc.pdf" "$WORK/pyapp" "$PW" || fail "B4 python sign-file"
 "$SIGN" verify-file "$WORK/py_doc.pdf" "$WORK/py_doc.pdf.sig" || fail "B4 rust verify-file"
-export ESIGN_DATA_DIR="$RUSTDATA_PY"
+export OPENESIGN_DATA_DIR="$RUSTDATA_PY"
 
 step "B5. Python sign_pdf.py (как у пользователей; невидимая, чтобы не требовать шрифтов) → Rust проверяет"
 set +e
-( cd "$WORK/pyapp" && cp "$HERE/demo.pdf" ./demo_b5.pdf && ESIGN_KEY_PASSWORD="$PW" "$PYTHON" sign_pdf.py demo_b5.pdf "$WORK/pyapp_signed.pdf" --invisible --allow-active )
+( cd "$WORK/pyapp" && cp "$HERE/demo.pdf" ./demo_b5.pdf && OPENESIGN_KEY_PASSWORD="$PW" "$PYTHON" sign_pdf.py demo_b5.pdf "$WORK/pyapp_signed.pdf" --invisible --allow-active )
 RC=$?
 set -e
 if [ "$RC" -eq 0 ] && [ -f "$WORK/pyapp_signed.pdf" ]; then
-  export ESIGN_DATA_DIR="$WORK/pyapp"
+  export OPENESIGN_DATA_DIR="$WORK/pyapp"
   "$SIGN" verify "$WORK/pyapp_signed.pdf" || fail "B5 rust verify sign_pdf.py output"
-  export ESIGN_DATA_DIR="$RUSTDATA_PY"
+  export OPENESIGN_DATA_DIR="$RUSTDATA_PY"
 else
   echo "  (sign_pdf.py пропущен: не хватает его зависимостей — PyMuPDF и т. п.; необязательный шаг)"
 fi
@@ -247,7 +247,7 @@ $PY sign-pdf-variant "$HERE/demo.pdf" "$WORK/d1_sha1.pdf" "$WORK/pyapp" "$PW" sh
 RC=$?
 set -e
 if [ "$RC" -eq 0 ] && [ -f "$WORK/d1_sha1.pdf" ]; then
-  export ESIGN_DATA_DIR="$WORK/pyapp"
+  export OPENESIGN_DATA_DIR="$WORK/pyapp"
   "$SIGN" verify "$WORK/d1_sha1.pdf" || fail "D1 rust verify sha1-pyhanko pdf"
 else
   echo "  (D1 пропущен: pyHanko не создал sha1-подпись)"
@@ -259,12 +259,12 @@ $PY sign-pdf-variant "$HERE/demo.pdf" "$WORK/d2_pss.pdf" "$WORK/pyapp" "$PW" pss
 RC=$?
 set -e
 if [ "$RC" -eq 0 ] && [ -f "$WORK/d2_pss.pdf" ]; then
-  export ESIGN_DATA_DIR="$WORK/pyapp"
+  export OPENESIGN_DATA_DIR="$WORK/pyapp"
   "$SIGN" verify "$WORK/d2_pss.pdf" || fail "D2 rust verify pss-pyhanko pdf"
 else
   echo "  (D2 пропущен: pyHanko не создал pss-подпись)"
 fi
-export ESIGN_DATA_DIR="$RUSTDATA_PY"
+export OPENESIGN_DATA_DIR="$RUSTDATA_PY"
 
 # ---------------------------------------------------------------- C. Репозиторий
 step "C1. Rust проверяет demo_signed_pyhanko.pdf (подписан Python-версией, ключ из репозитория)"
@@ -272,7 +272,7 @@ mkdir -p "$WORK/repo/cert" "$WORK/repo/trust"
 cp "$PYAPP_SRC/cert/cert.pem" "$WORK/repo/cert/" 2>/dev/null || true
 cp "$PYAPP_SRC"/trust/*.pem "$WORK/repo/trust/" 2>/dev/null || true
 cp "$PYAPP_SRC/config.json" "$WORK/repo/" 2>/dev/null || true
-export ESIGN_DATA_DIR="$WORK/repo"
+export OPENESIGN_DATA_DIR="$WORK/repo"
 set +e
 "$SIGN" verify "$HERE/demo_signed_pyhanko.pdf"
 RC=$?
@@ -292,7 +292,7 @@ printf 'interop: EC-document\n' > "$WORK/ecdoc.txt"
 $PY sign-file "$WORK/ecdoc.txt" "$ECAPP" "$PW" || fail "F2 python sign-file ec"
 
 step "F3. Rust: verify-file (EC .sig от Python)"
-export ESIGN_DATA_DIR="$ECAPP"
+export OPENESIGN_DATA_DIR="$ECAPP"
 "$SIGN" verify-file "$WORK/ecdoc.txt" "$WORK/ecdoc.txt.sig" || fail "F3 rust verify-file ec"
 
 step "F4. Rust: verify-sig (Python-сторона ECDSA поддерживается interop-скриптом)"
@@ -301,6 +301,6 @@ $PY verify-sig "$WORK/ecdoc.txt" "$WORK/ecdoc.txt.sig" "$ECAPP" || fail "F4 pyth
 step "F5. Python: sign-pdf (EC) → Rust: verify"
 $PY sign-pdf "$HERE/demo.pdf" "$WORK/ec_signed.pdf" "$ECAPP" "$PW" || fail "F5a python sign-pdf ec"
 "$SIGN" verify "$WORK/ec_signed.pdf" || fail "F5b rust verify ec pdf"
-export ESIGN_DATA_DIR="$RUSTDATA_PY"
+export OPENESIGN_DATA_DIR="$RUSTDATA_PY"
 
 printf '\n\033[1;32mИНТЕРОП: ВСЕ ОБЯЗАТЕЛЬНЫЕ ШАГИ ПРОЙДЕНЫ\033[0m\n'

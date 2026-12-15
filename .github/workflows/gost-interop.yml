@@ -72,9 +72,9 @@ jobs:
 
       - name: Сборка CLI и тесты ГОСТ
         run: |
-          cargo build --locked --release -p esign-cli
-          cargo test --locked -p gost2012
-          cargo test --locked -p esign-core --lib
+          cargo build --locked --release -p openesign-cli
+          cargo test --locked -p openesign-gost
+          cargo test --locked -p openesign-core --lib
 
       - uses: actions/setup-python@v5
         with:
@@ -84,33 +84,33 @@ jobs:
         run: python -m pip install --quiet gostcrypto asn1crypto cryptography
 
       - name: Интероп-раздел G (Rust ↔ gostcrypto)
-        run: ESIGN_INTEROP_ONLY=gost bash tests/interop/run_interop.sh "$PWD/target/release/esign"
+        run: OPENESIGN_INTEROP_ONLY=gost bash tests/interop/run_interop.sh "$PWD/target/release/openesign"
 
       - name: 'Третий арбитр: сертификат, ОИДы, Стрибог-256'
         run: |
           set -euo pipefail
           WORK="$(mktemp -d)"
           echo "GOST_WORK=$WORK" >> "$GITHUB_ENV"
-          export ESIGN_DATA_DIR="$WORK/data"
+          export OPENESIGN_DATA_DIR="$WORK/data"
           # Ключ создаём сразу с паролем: так третий арбитр проверяет ещё и то,
           # что наш EncryptedPrivateKeyInfo — обычный PBES2 (см. шаг ниже).
-          export ESIGN_KEY_PASSWORD='Interop-Gost-Engine-2026!'
-          mkdir -p "$ESIGN_DATA_DIR/cert"
+          export OPENESIGN_KEY_PASSWORD='Interop-Gost-Engine-2026!'
+          mkdir -p "$OPENESIGN_DATA_DIR/cert"
           printf '{"common_name": "Тест gost-engine", "organization": "ООО Тест", "country": "RU", "valid_days": 365, "output_dir": "cert"}' \
-            > "$ESIGN_DATA_DIR/config.json"
-          target/release/esign generate --algo gost2012-256
-          target/release/esign sign tests/interop/demo.pdf "$WORK/signed.pdf" --algo gost2012-256 --invisible
+            > "$OPENESIGN_DATA_DIR/config.json"
+          target/release/openesign generate --algo gost2012-256
+          target/release/openesign sign tests/interop/demo.pdf "$WORK/signed.pdf" --algo gost2012-256 --invisible
           printf 'третий арбитр\n' > "$WORK/doc.txt"
-          target/release/esign sign-file "$WORK/doc.txt" --algo gost2012-256
+          target/release/openesign sign-file "$WORK/doc.txt" --algo gost2012-256
 
           # 0. Ключ на диске зашифрован и является обычным PBES2-контейнером:
           #    чужой openssl разбирает его структуру без нашего кода.
-          test "$(stat -c '%a' "$ESIGN_DATA_DIR/cert/gost_key.der")" = "600"
-          openssl asn1parse -inform DER -in "$ESIGN_DATA_DIR/cert/gost_key.der" -i \
+          test "$(stat -c '%a' "$OPENESIGN_DATA_DIR/cert/gost_key.der")" = "600"
+          openssl asn1parse -inform DER -in "$OPENESIGN_DATA_DIR/cert/gost_key.der" -i \
             | grep -E 'PBES2|PBKDF2|hmacWithSHA256|aes-256-cbc'
 
           # 1. Движок разбирает наш ГОСТ-сертификат (ОИДы, параметры, ключ).
-          openssl x509 -in "$ESIGN_DATA_DIR/cert/gost_cert.der" -inform DER -noout \
+          openssl x509 -in "$OPENESIGN_DATA_DIR/cert/gost_cert.der" -inform DER -noout \
             -text -engine gost \
             | grep -E 'Subject:|Signature Algorithm|Public Key Algorithm|ASN1 OID'
 
@@ -127,8 +127,8 @@ jobs:
       - name: 'Третий арбитр: проверка подписи openssl + gost-engine'
         run: |
           set -uo pipefail
-          export ESIGN_DATA_DIR="$GOST_WORK/data"
-          CERT="$ESIGN_DATA_DIR/cert/cert.pem"
+          export OPENESIGN_DATA_DIR="$GOST_WORK/data"
+          CERT="$OPENESIGN_DATA_DIR/cert/cert.pem"
           FAILED=0
 
           echo '=== 1. самоподпись сертификата: openssl verify -check_ss_sig ==='

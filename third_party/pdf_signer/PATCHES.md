@@ -57,6 +57,13 @@
 Всё остальное — байт-в-байт upstream 0.3.3 (сверено `diff -rq`).
 Файлы `.cargo-ok`, `.cargo_vcs_info.json`, `Cargo.toml.orig`, `.zenodo.json`,
 `CITATION.cff` — метаданные оригинального пакета, оставлены для происхождения.
+## Cargo.toml — зависимость ГОСТ-примитивов
+
+Крейт примитивов переименован (`gost2012` → пакет `openesign-gost`). Чтобы не
+трогать сотни строк vendored-кода, зависимость объявлена под прежним ключом:
+`[dependencies.gost2012] package = "openesign-gost"`. В коде остаётся
+`gost2012::…`, путь указывает на `crates/openesign-gost`.
+
 ## Как обновить патч при новой версии upstream
 
 Вендоренная копия лежит в `third_party/pdf_signer` и подключена как

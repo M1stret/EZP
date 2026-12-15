@@ -14,7 +14,7 @@ use cms::cert::{CertificateChoices, IssuerAndSerialNumber};
 use cms::content_info::{CmsVersion, ContentInfo};
 use cms::signed_data::{
     CertificateSet, DigestAlgorithmIdentifiers, EncapsulatedContentInfo, SignatureValue,
-    SignedData, SignerIdentifier, SignerInfo, SignerInfos,
+    SignedAttributes, SignedData, SignerIdentifier, SignerInfo, SignerInfos,
 };
 use const_oid::db::rfc5911::{ID_DATA, ID_SIGNED_DATA};
 use const_oid::db::rfc5912::{
@@ -67,6 +67,7 @@ pub fn sign_detached(cfg: &Config, target: &Path, password: Option<&str>) -> Res
         signature_alg: alg_sha256_with_rsa(),
         signature: signature_bytes,
         cert_ders: vec![cert_der],
+        signed_attrs: None,
     })?;
     write_sig_and_audit(cfg, target, &sig_der, "")
 }
@@ -76,6 +77,9 @@ pub fn sign_detached(cfg: &Config, target: &Path, password: Option<&str>) -> Res
 ///
 /// Формат NoAttributes (как `sign_detached`): подпись = Sign(SHA-256/384(данные)).
 /// Для RSA токен хеширует сам (CKM_SHA256_RSA_PKCS); для ECDSA — SHA-256/SHA-384.
+/// Для ГОСТ-256 — CMS **со** signed-атрибутами (RFC 9215): подпись =
+/// Sign(Стрибог-256(DER(signedAttrs))), токен хеширует сам; подпись предварительно
+/// проверяется по сертификату (`TokenSession::check_gost_signature`).
 pub fn sign_detached_external(
     cfg: &Config,
     target: &Path,
@@ -83,6 +87,9 @@ pub fn sign_detached_external(
 ) -> Result<String> {
     let data = std::fs::read(target)?;
     let kind = token.key_kind();
+    // ГОСТ-путь идёт со signed-атрибутами: их DER подписывается на токене,
+    // поэтому атрибуты собираются до вызова `sign_data`.
+    let mut signed_attrs: Option<SignedAttributes> = None;
     let (digest_alg, signature_alg, signature) = match kind {
         crate::pkcs11::TokenKeyKind::Rsa => {
             let raw = token.sign_data(&data).map_err(CoreError::Sign)?;
@@ -99,6 +106,28 @@ pub fn sign_detached_external(
                 },
                 der,
             )
+        }
+        crate::pkcs11::TokenKeyKind::Gost256 => {
+            let attrs = crate::gost::build_signed_attrs(&openesign_gost::streebog256(&data))?;
+            let attrs_der = attrs
+                .to_der()
+                .map_err(|e| CoreError::Sign(format!("signed attrs DER: {e}")))?;
+            let raw = token.sign_data(&attrs_der).map_err(CoreError::Sign)?;
+            signed_attrs = Some(attrs);
+            (
+                crate::gost::alg_streebog256(),
+                crate::gost::alg_gost_sign(),
+                raw,
+            )
+        }
+        crate::pkcs11::TokenKeyKind::Gost512 => {
+            // Верификатора ГОСТ-512 в проекте ещё нет (следующая итерация) —
+            // не отдаём подпись, которую сами не можем проверить.
+            return Err(CoreError::Sign(
+                "ГОСТ 2012-512 на токене: отсоединённая CMS-подпись пока не поддерживается \
+                 (ожидается в следующей итерации; используйте 256-битный ключ)"
+                    .to_string(),
+            ));
         }
         crate::pkcs11::TokenKeyKind::EcdsaP384 => {
             let raw = token.sign_data(&data).map_err(CoreError::Sign)?;
@@ -119,6 +148,7 @@ pub fn sign_detached_external(
         signature_alg,
         signature,
         cert_ders: token.certificate_ders().to_vec(),
+        signed_attrs,
     })?;
     let detail = format!(
         "token={} slot={} key={}",
@@ -199,6 +229,9 @@ struct CmsAssembly {
     signature: Vec<u8>,
     /// Сертификаты, лист первым; первый встраивается как сертификат подписанта.
     cert_ders: Vec<Vec<u8>>,
+    /// Подписанные атрибуты (RFC 5652 §5.3). `None` — NoAttributes
+    /// (паритет с Python); ГОСТ-путь на токене всегда идёт со атрибутами.
+    signed_attrs: Option<SignedAttributes>,
 }
 
 fn assemble_detached_cms(a: CmsAssembly) -> Result<Vec<u8>> {
@@ -218,7 +251,7 @@ fn assemble_detached_cms(a: CmsAssembly) -> Result<Vec<u8>> {
         version: CmsVersion::V1,
         sid,
         digest_alg: a.digest_alg.clone(),
-        signed_attrs: None, // NoAttributes — паритет с Python
+        signed_attrs: a.signed_attrs, // обычно None — паритет с Python
         signature_algorithm: a.signature_alg,
         signature: SignatureValue::new(a.signature)
             .map_err(|e| CoreError::Sign(format!("signature value: {e}")))?,

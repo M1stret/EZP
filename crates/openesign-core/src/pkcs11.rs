@@ -9,8 +9,12 @@
 //!   `CKA_ID` с `CKA_ID` закрытого ключа, затем совпадение метки, затем
 //!   единственный сертификат), иначе читается из файла `--cert`
 //!   (PEM — все блоки подряд, или DER);
-//! * поддерживаются **только** RSA (PKCS#1 v1.5 + SHA-256) и ECDSA
-//!   (P-256 + SHA-256, P-384 + SHA-384). ГОСТ-механизмы не поддерживаются.
+//! * поддерживаются RSA (PKCS#1 v1.5 + SHA-256), ECDSA (P-256 + SHA-256,
+//!   P-384 + SHA-384) и **ГОСТ Р 34.10-2012** (256 и 512 бит) через расширение
+//!   PKCS#11 от ТК 26 — см. [`crate::pkcs11_gost`]. ГОСТ-подпись с токена
+//!   делается комбинированным механизмом `CKM_GOSTR3410_WITH_GOSTR3411_2012_*`
+//!   (токен сам считает Стрибог), а результат проверяется нашим верификатором
+//!   до того, как попасть в документ.
 //!
 //! Мягкие отказы: если библиотеку модуля не удалось загрузить или токен не
 //! найден — возвращается понятная ошибка, данные не теряются.
@@ -20,7 +24,8 @@ use std::path::{Path, PathBuf};
 use const_oid::ObjectIdentifier;
 use cryptoki::context::{CInitializeArgs, CInitializeFlags, Pkcs11};
 use cryptoki::error::{Error as Pkcs11Error, RvError};
-use cryptoki::mechanism::Mechanism;
+use cryptoki::mechanism::vendor_defined::VendorDefinedMechanism;
+use cryptoki::mechanism::{Mechanism, MechanismType};
 use cryptoki::object::{
     Attribute, AttributeType, CertificateType, KeyType, ObjectClass, ObjectHandle,
 };
@@ -31,6 +36,7 @@ use der::Decode;
 use sha2::{Digest, Sha256, Sha384};
 use x509_cert::Certificate;
 
+use crate::pkcs11_gost::{self, GostMechanisms};
 use crate::{CoreError, Result, SecretHolder};
 
 /// Переменная окружения с PIN токена.
@@ -48,6 +54,10 @@ pub enum TokenKeyKind {
     EcdsaP256,
     /// ECDSA P-384 (SHA-384).
     EcdsaP384,
+    /// ГОСТ Р 34.10-2012-256 + Стрибог-256.
+    Gost256,
+    /// ГОСТ Р 34.10-2012-512 + Стрибог-512.
+    Gost512,
 }
 
 impl std::fmt::Display for TokenKeyKind {
@@ -56,6 +66,8 @@ impl std::fmt::Display for TokenKeyKind {
             TokenKeyKind::Rsa => write!(f, "RSA"),
             TokenKeyKind::EcdsaP256 => write!(f, "ECDSA P-256"),
             TokenKeyKind::EcdsaP384 => write!(f, "ECDSA P-384"),
+            TokenKeyKind::Gost256 => write!(f, "ГОСТ Р 34.10-2012-256"),
+            TokenKeyKind::Gost512 => write!(f, "ГОСТ Р 34.10-2012-512"),
         }
     }
 }
@@ -106,7 +118,7 @@ pub struct TokenInventory {
 }
 
 /// ECDSA raw (R||S) → DER ECDSA-Sig-Value (для CMS `.sig` и verify).
-/// Для RSA возвращает вход без изменений.
+/// Для RSA и ГОСТ возвращает вход без изменений.
 #[doc(hidden)]
 pub fn ecdsa_raw_to_der(kind: TokenKeyKind, raw: &[u8]) -> std::result::Result<Vec<u8>, String> {
     match kind {
@@ -117,6 +129,10 @@ pub fn ecdsa_raw_to_der(kind: TokenKeyKind, raw: &[u8]) -> std::result::Result<V
         TokenKeyKind::EcdsaP384 => p384::ecdsa::Signature::from_slice(raw)
             .map(|s| s.to_der().as_bytes().to_vec())
             .map_err(|e| format!("ECDSA P-384 raw→DER: {e}")),
+        // ГОСТ-подпись в CMS/PDF — это не DER ECDSA-Sig-Value, а плоские
+        // `BE(s)‖BE(r)` (RFC 9215 §2): конвертировать нечего, поэтому
+        // возвращаем как есть, ничего не «упаковывая» в SEQUENCE.
+        TokenKeyKind::Gost256 | TokenKeyKind::Gost512 => Ok(raw.to_vec()),
     }
 }
 
@@ -304,6 +320,7 @@ pub struct TokenSession {
     key: ObjectHandle,
     key_kind: TokenKeyKind,
     cert_ders: Vec<Vec<u8>>,
+    gost_mechanisms: GostMechanisms,
     token_label: String,
     slot_id: u64,
 }
@@ -327,28 +344,42 @@ impl TokenSession {
             .map_err(|e| CoreError::Sign(format!("вход по PIN (пользователь): {e}")))?;
 
         let key = find_private_key(&session, &spec.key_label)?;
-        let key_kind = detect_key_kind(&session, key)?;
+        // У ГОСТ-ключей CKA_KEY_TYPE лежит в вендорском пространстве, которое
+        // cryptoki не разбирает, поэтому тип уточняется вторым шагом — по SPKI
+        // сертификата. Для RSA/EC он известен сразу.
+        let attr_kind = detect_key_kind(&session, key).ok();
         let cert_ders = load_certificates(
             &session,
             key,
             &spec.key_label,
             spec.cert_path.as_deref(),
-            key_kind,
+            attr_kind,
         )?;
+        let key_kind = match attr_kind {
+            Some(k) => k,
+            None => kind_from_cert(&cert_ders[0])?,
+        };
+        let gost_mechanisms = gost_mechanisms_of(&pkcs11, slot);
 
         Ok(Self {
             session,
             key,
             key_kind,
             cert_ders,
+            gost_mechanisms,
             token_label: ti.label().to_string(),
             slot_id: slot.id(),
         })
     }
 
-    /// Вид ключа (RSA / ECDSA P-256 / ECDSA P-384).
+    /// Вид ключа (RSA / ECDSA P-256 / P-384 / ГОСТ 2012-256 / ГОСТ 2012-512).
     pub fn key_kind(&self) -> TokenKeyKind {
         self.key_kind
+    }
+
+    /// Какие ГОСТ-механизмы рекламирует модуль (из `C_GetMechanismList`).
+    pub fn gost_mechanisms(&self) -> GostMechanisms {
+        self.gost_mechanisms
     }
 
     /// DER-сертификаты, лист первым (для встраивания в подпись).
@@ -386,6 +417,106 @@ impl TokenSession {
                 .session
                 .sign(&Mechanism::Ecdsa, self.key, &Sha384::digest(data))
                 .map_err(|e| format!("C_Sign (CKM_ECDSA): {e}")),
+            TokenKeyKind::Gost256 => self.sign_gost(data, false),
+            TokenKeyKind::Gost512 => self.sign_gost(data, true),
+        }
+    }
+
+    /// ГОСТ-подпись на токене: механизм «Стрибог + подпись 2012».
+    ///
+    /// Модуль хэширует вход сам (`CKM_GOSTR3410_WITH_GOSTR3411_2012_*`), поэтому
+    /// на токен уходит именно `data` (для CMS — DER signed-атрибутов), а не
+    /// дайджест. Полученные байты — `s‖r` по PKCS#11 v2.30 §2.14; перед выдачей
+    /// они проверяются нашим верификатором (см. [`Self::check_gost_signature`]).
+    fn sign_gost(&self, data: &[u8], is_512: bool) -> std::result::Result<Vec<u8>, String> {
+        let plan = if is_512 {
+            pkcs11_gost::plan_for_512(&self.gost_mechanisms)
+        } else {
+            pkcs11_gost::plan_for_256(&self.gost_mechanisms)
+        }?;
+        let mech_type = MechanismType::new_vendor_defined(plan.mechanism)
+            .map_err(|e| format!("механизм {:#010x}: {e}", plan.mechanism))?;
+        let mechanism =
+            Mechanism::VendorDefined(VendorDefinedMechanism::new(mech_type, None::<&u8>));
+
+        let raw = self.session.sign(&mechanism, self.key, data).map_err(|e| {
+            format!(
+                "C_Sign ({:#010x}, {}): {e}",
+                plan.mechanism,
+                if is_512 {
+                    "ГОСТ 2012-512"
+                } else {
+                    "ГОСТ 2012-256"
+                }
+            )
+        })?;
+        self.check_gost_signature(&raw, data, is_512)
+    }
+
+    /// Правдоподобность ГОСТ-подписи: длина и проверка своим верификатором.
+    ///
+    /// PKCS#11 требует `s‖r`, но часть реализаций отдаёт `r‖s`. Поэтому:
+    /// 1) если подпись нужной длины и сходится в порядке `s‖r` — берём как есть;
+    /// 2) если не сходится, но сходится после перестановки половин — возвращаем
+    ///    переставленную и пишем предупреждение (это видно в stderr CLI);
+    /// 3) иначе — ошибка: подпись, которую мы не можем проверить сами, нельзя
+    ///    класть в документ.
+    ///
+    /// Проверка идёт по открытому ключу из сертификата на токене.
+    fn check_gost_signature(
+        &self,
+        raw: &[u8],
+        data: &[u8],
+        is_512: bool,
+    ) -> std::result::Result<Vec<u8>, String> {
+        let expected = if is_512 {
+            pkcs11_gost::GOST512_SIGNATURE_LEN
+        } else {
+            pkcs11_gost::GOST256_SIGNATURE_LEN
+        };
+        if raw.len() != expected {
+            return Err(format!(
+                "токен вернул подпись {} байт, ожидалось {expected}",
+                raw.len()
+            ));
+        }
+        let cert = self
+            .cert_ders
+            .first()
+            .ok_or_else(|| "нет сертификата для проверки подписи".to_string())?;
+
+        let ok_direct = if is_512 {
+            verify_gost512_cert_signature(cert, data, raw)
+        } else {
+            verify_gost_cert_signature(cert, data, raw)
+        };
+        match ok_direct {
+            Ok(true) => Ok(raw.to_vec()),
+            Ok(false) => {
+                // Пробуем обратный порядок половин: r‖s → s‖r.
+                let half = expected / 2;
+                let mut swapped = Vec::with_capacity(expected);
+                swapped.extend_from_slice(&raw[half..]);
+                swapped.extend_from_slice(&raw[..half]);
+                let ok_swapped = if is_512 {
+                    verify_gost512_cert_signature(cert, data, &swapped)
+                } else {
+                    verify_gost_cert_signature(cert, data, &swapped)
+                };
+                match ok_swapped {
+                    Ok(true) => {
+                        eprintln!(
+                            "! токен вернул подпись в порядке r‖s (не по PKCS#11 §2.14) —                              половины переставлены; стоит сообщить вендору модуля"
+                        );
+                        Ok(swapped)
+                    }
+                    _ => Err(
+                        "подпись токена не сходится с сертификатом ни в порядке s‖r, ни r‖s —                          подписывать нельзя (проверьте, что на токене ГОСТ-ключ и что он                          соответствует выбранному сертификату)"
+                            .to_string(),
+                    ),
+                }
+            }
+            Err(e) => Err(format!("проверка подписи токена: {e}")),
         }
     }
 
@@ -400,6 +531,109 @@ impl Drop for TokenSession {
     fn drop(&mut self) {
         let _ = self.session.logout();
     }
+}
+
+/// ГОСТ-механизмы модуля: `C_GetMechanismList` → [`GostMechanisms`].
+///
+/// Ошибку не пробрасываем: если модуль не отдаёт список, это не повод не
+/// подписывать RSA/ECDSA — просто ГОСТ-возможности считаем отсутствующими и
+/// потом честно откажем при попытке ГОСТ-подписи.
+fn gost_mechanisms_of(pkcs11: &Pkcs11, slot: Slot) -> GostMechanisms {
+    match pkcs11.get_mechanism_list(slot) {
+        Ok(list) => {
+            let raw: Vec<u64> = list.iter().map(|m| u64::from(*m)).collect();
+            GostMechanisms::from_list(&raw)
+        }
+        Err(_) => GostMechanisms::default(),
+    }
+}
+
+/// Вид ГОСТ-ключа по SPKI сертификата.
+///
+/// `1.2.643.7.1.1.1.1` — ГОСТ Р 34.10-2012-256 (RFC 9215 §4.1),
+/// `1.2.643.7.1.1.1.2` — ГОСТ Р 34.10-2012-512 (ТК 26).
+fn kind_from_cert(cert_der: &[u8]) -> Result<TokenKeyKind> {
+    const OID_GOST_256: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.643.7.1.1.1.1");
+    const OID_GOST_512: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.643.7.1.1.1.2");
+
+    let cert = Certificate::from_der(cert_der)
+        .map_err(|e| CoreError::Cert(format!("сертификат с токена: {e}")))?;
+    let oid = cert.tbs_certificate.subject_public_key_info.algorithm.oid;
+    if oid == OID_GOST_256 {
+        return Ok(TokenKeyKind::Gost256);
+    }
+    if oid == OID_GOST_512 {
+        return Ok(TokenKeyKind::Gost512);
+    }
+    Err(CoreError::Sign(format!(
+        "не удалось определить тип ключа: CKA_KEY_TYPE не читается, а в сертификате {oid}          (поддерживаются RSA, EC, ГОСТ 2012-256/512)"
+    )))
+}
+
+/// Проверить ГОСТ-подпись токена открытым ключом из сертификата (256 бит).
+///
+/// Смысл: PKCS#11 обещает `s‖r`, но полагаться на слово модуля нельзя —
+/// проверяем сами, прежде чем подпись попадёт в документ.
+fn verify_gost_cert_signature(
+    cert_der: &[u8],
+    data: &[u8],
+    signature: &[u8],
+) -> std::result::Result<bool, String> {
+    if signature.len() != pkcs11_gost::GOST256_SIGNATURE_LEN {
+        return Err(format!(
+            "ГОСТ-256 подпись должна быть {} байт, получено {}",
+            pkcs11_gost::GOST256_SIGNATURE_LEN,
+            signature.len()
+        ));
+    }
+    let pk = crate::gost::cert_public_key(cert_der).map_err(|e| e.to_string())?;
+    let digest = openesign_gost::streebog256(data);
+    Ok(openesign_gost::verify_slice(
+        &digest,
+        &pk,
+        signature,
+        &openesign_gost::GOST_256_PARAM_SET_A,
+    ))
+}
+
+/// То же для 512-битного ГОСТ-ключа: ключ из SPKI (`LE(x)‖LE(y)`, 128 байт).
+fn verify_gost512_cert_signature(
+    cert_der: &[u8],
+    data: &[u8],
+    signature: &[u8],
+) -> std::result::Result<bool, String> {
+    use openesign_gost::{PublicKey, GOST_512_PARAM_SET_A};
+
+    if signature.len() != pkcs11_gost::GOST512_SIGNATURE_LEN {
+        return Err(format!(
+            "ГОСТ-512 подпись должна быть {} байт, получено {}",
+            pkcs11_gost::GOST512_SIGNATURE_LEN,
+            signature.len()
+        ));
+    }
+    let cert = Certificate::from_der(cert_der).map_err(|e| e.to_string())?;
+    let spki = &cert.tbs_certificate.subject_public_key_info;
+    let bits = spki
+        .subject_public_key
+        .as_bytes()
+        .ok_or_else(|| "BIT STRING с ненулевыми неиспользуемыми битами".to_string())?;
+    // Как и у 256 бит (RFC 9215 §4.3): BIT STRING → OCTET STRING(LE(x)‖LE(y)).
+    let inner = der::asn1::OctetStringRef::from_der(bits).map_err(|e| e.to_string())?;
+    let raw = inner.as_bytes();
+    if raw.len() != 128 {
+        return Err(format!(
+            "ожидалось 128 байт ключа 512, получено {}",
+            raw.len()
+        ));
+    }
+    let pk = PublicKey::from_octets_slice(raw, &GOST_512_PARAM_SET_A).map_err(|e| e.to_string())?;
+    let digest = openesign_gost::streebog512(data);
+    Ok(openesign_gost::verify_slice(
+        &digest,
+        &pk,
+        signature,
+        &GOST_512_PARAM_SET_A,
+    ))
 }
 
 fn find_private_key(session: &Session, label: &str) -> Result<ObjectHandle> {
@@ -470,7 +704,7 @@ fn load_certificates(
     key: ObjectHandle,
     key_label: &str,
     cert_path: Option<&Path>,
-    key_kind: TokenKeyKind,
+    key_kind: Option<TokenKeyKind>,
 ) -> Result<Vec<Vec<u8>>> {
     let key_attrs = session
         .get_attributes(
@@ -638,7 +872,7 @@ fn cert_matches_key(
     key: ObjectHandle,
     key_label: &str,
     cert_der: &[u8],
-    key_kind: TokenKeyKind,
+    key_kind: Option<TokenKeyKind>,
 ) -> bool {
     let Ok(cert) = Certificate::from_der(cert_der) else {
         return false;
@@ -680,7 +914,13 @@ fn cert_matches_key(
         )
         .unwrap_or_default();
     match key_kind {
-        TokenKeyKind::Rsa => {
+        // Тип неизвестен (вероятно ГОСТ): сравнивать CKA_* нечем — у ГОСТ-ключей
+        // нет ни Modulus, ни EcPoint, а CKA_VALUE у части модулей не читается.
+        // Соответствие ключа и сертификата всё равно будет доказано строже —
+        // самопроверкой подписи после C_Sign (см. `check_gost_signature`).
+        None => true,
+        Some(TokenKeyKind::Gost256) | Some(TokenKeyKind::Gost512) => true,
+        Some(TokenKeyKind::Rsa) => {
             let Some(modulus) = attrs.iter().find_map(|a| match a {
                 Attribute::Modulus(m) => Some(m.clone()),
                 _ => None,
@@ -701,7 +941,7 @@ fn cert_matches_key(
             };
             trim(&cert_n) == trim(&modulus)
         }
-        TokenKeyKind::EcdsaP256 | TokenKeyKind::EcdsaP384 => {
+        Some(TokenKeyKind::EcdsaP256) | Some(TokenKeyKind::EcdsaP384) => {
             let Some(point) = attrs.iter().find_map(|a| match a {
                 Attribute::EcPoint(p) => Some(p.clone()),
                 _ => None,
@@ -861,5 +1101,63 @@ mod ec_point_tests {
         let mut wrapped = vec![0x04, 0x41];
         wrapped.extend_from_slice(&point);
         assert_eq!(ec_point_bytes(&wrapped), point);
+    }
+}
+
+#[cfg(test)]
+mod gost_detect_tests {
+    use super::*;
+
+    /// Тип ГОСТ-ключа определяется по SPKI сертификата, а не по CKA_KEY_TYPE
+    /// (криптоки не отдаёт вендорский `CKK_GOSTR3410*` в сравнимом виде).
+    #[test]
+    fn kind_from_cert_detects_gost2012_256() {
+        let params = crate::gost::SelfSignedParams::new("Тест ГОСТ токен", 1);
+        let identity = crate::gost::generate_identity(&params).expect("идентичность");
+        assert_eq!(
+            kind_from_cert(&identity.cert_der).expect("тип ключа"),
+            TokenKeyKind::Gost256
+        );
+    }
+
+    #[test]
+    fn kind_from_cert_rejects_garbage() {
+        let err = kind_from_cert(b"not a certificate").expect_err("ошибка ожидалась");
+        assert!(format!("{err}").contains("сертификат"), "{err}");
+    }
+
+    /// Проверка подписи токена по сертификату: правильная подпись проходит,
+    /// испорченная — нет. Это тот самый «самоконтроль перед документом».
+    #[test]
+    fn verify_gost_cert_signature_checks_digest() {
+        let params = crate::gost::SelfSignedParams::new("Тест ГОСТ подпись", 1);
+        let identity = crate::gost::generate_identity(&params).expect("идентичность");
+        let data = b"payload for token signature check";
+
+        let digest = openesign_gost::streebog256(data);
+        let sig = openesign_gost::sign(
+            &digest,
+            &identity.secret,
+            crate::gost::curve(),
+            &mut rand::thread_rng(),
+        );
+        assert!(verify_gost_cert_signature(&identity.cert_der, data, &sig).expect("проверка"));
+        assert!(!verify_gost_cert_signature(&identity.cert_der, b"other", &sig).expect("проверка"));
+
+        // Чужая подпись (другой ключ) — тоже «не сходится», но без паники.
+        let other = crate::gost::generate_identity(&params).expect("идентичность");
+        let other_digest = openesign_gost::streebog256(data);
+        let other_sig = openesign_gost::sign(
+            &other_digest,
+            &other.secret,
+            crate::gost::curve(),
+            &mut rand::thread_rng(),
+        );
+        assert!(
+            !verify_gost_cert_signature(&identity.cert_der, data, &other_sig).expect("проверка")
+        );
+
+        // Неверная длина — явная ошибка, а не «false».
+        assert!(verify_gost_cert_signature(&identity.cert_der, data, &[0u8; 10]).is_err());
     }
 }

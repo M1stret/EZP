@@ -115,6 +115,11 @@ fn ensure_keypair(session: &Session, kind: TokenKeyKind, label: &str, id: &[u8])
                 .generate_key_pair(&Mechanism::RsaPkcsKeyPairGen, &pub_template, &priv_template)
                 .expect("генерация RSA-2048");
         }
+        // SoftHSM 2 ГОСТ не умеет: ГОСТ-плумбинг проверяется мок-модулем
+        // (`src/pkcs11_mock*.rs`), а не этим файлом.
+        TokenKeyKind::Gost256 | TokenKeyKind::Gost512 => {
+            panic!("SoftHSM не поддерживает ГОСТ 2012 ({kind}) — используйте мок-модуль")
+        }
         TokenKeyKind::EcdsaP256 => {
             let ec_params = const_oid::ObjectIdentifier::new_unwrap("1.2.840.10045.3.1.7")
                 .to_der()
@@ -295,6 +300,9 @@ fn cert_der(session: &Session, kind: TokenKeyKind, label: &str, _id: &[u8]) -> V
     };
 
     let cert = match kind {
+        TokenKeyKind::Gost256 | TokenKeyKind::Gost512 => {
+            panic!("SoftHSM не поддерживает ГОСТ 2012 ({kind})")
+        }
         TokenKeyKind::Rsa => {
             let (modulus, exponent) = match &material {
                 PubMaterial::Rsa { modulus, exponent } => (modulus.clone(), exponent.clone()),

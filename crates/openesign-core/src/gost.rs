@@ -93,7 +93,7 @@ const OID_CONTENT_TYPE: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840
 const OID_MESSAGE_DIGEST: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.9.4");
 
 /// Кривая для всех операций модуля (пока поддерживается только `paramSetA`-256).
-fn curve() -> &'static CurveParams {
+pub(crate) fn curve() -> &'static CurveParams {
     &GOST_256_PARAM_SET_A
 }
 
@@ -736,7 +736,7 @@ pub fn cert_public_key(cert_der: &[u8]) -> Result<PublicKey> {
 }
 
 /// Собрать signed-атрибуты CMS: `contentType` + `messageDigest` (RFC 5652 §5.3).
-fn build_signed_attrs(digest: &[u8; 32]) -> Result<SignedAttributes> {
+pub(crate) fn build_signed_attrs(digest: &[u8; 32]) -> Result<SignedAttributes> {
     let content_type = Attribute {
         oid: OID_CONTENT_TYPE,
         values: SetOfVec::try_from(vec![

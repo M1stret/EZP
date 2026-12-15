@@ -32,6 +32,7 @@ use cryptoki::object::{
 use cryptoki::session::{Session, UserType};
 use cryptoki::slot::Slot;
 use cryptoki::types::AuthPin;
+use cryptoki_sys::CK_MECHANISM_TYPE;
 use der::Decode;
 use sha2::{Digest, Sha256, Sha384};
 use x509_cert::Certificate;
@@ -485,7 +486,16 @@ impl TokenSession {
         } else {
             pkcs11_gost::plan_for_256(&self.gost_mechanisms)
         }?;
-        let mech_type = MechanismType::new_vendor_defined(plan.mechanism)
+        // CK_MECHANISM_TYPE — 32 бита на Windows и 64 на Unix, поэтому
+        // приведение явное: константы ТК 26 в 32 бита влезают, но тип разный.
+        #[allow(clippy::useless_conversion)] // на Linux u64 → u64, на Windows u64 → u32
+        let mech_value: CK_MECHANISM_TYPE = plan.mechanism.try_into().map_err(|_| {
+            format!(
+                "механизм {:#010x} не представим в CK_MECHANISM_TYPE",
+                plan.mechanism
+            )
+        })?;
+        let mech_type = MechanismType::new_vendor_defined(mech_value)
             .map_err(|e| format!("механизм {:#010x}: {e}", plan.mechanism))?;
         let mechanism =
             Mechanism::VendorDefined(VendorDefinedMechanism::new(mech_type, None::<&u8>));
@@ -605,7 +615,7 @@ fn gost_mechanisms_of(module: &Path, slot: Slot) -> GostMechanisms {
 
 /// Список механизмов слота «как есть», без разбора в `MechanismType`.
 fn raw_mechanism_list(module: &Path, slot_id: u64) -> Option<Vec<u64>> {
-    use cryptoki_sys::{CK_FUNCTION_LIST, CK_MECHANISM_TYPE, CK_ULONG};
+    use cryptoki_sys::{CK_FUNCTION_LIST, CK_SLOT_ID, CK_ULONG};
 
     // SAFETY: модуль уже загружен и инициализирован через `cryptoki` в этом же
     // процессе; здесь мы лишь повторно берём у него `C_GetFunctionList` (dlopen
@@ -621,6 +631,9 @@ fn raw_mechanism_list(module: &Path, slot_id: u64) -> Option<Vec<u64>> {
             return None;
         }
         let get_mechanism_list = (*functions).C_GetMechanismList?;
+        // CK_SLOT_ID тоже 32-битный на Windows.
+        #[allow(clippy::useless_conversion)] // на Linux u64 → u64, на Windows u64 → u32
+        let slot_id: CK_SLOT_ID = slot_id.try_into().ok()?;
         let mut count: CK_ULONG = 0;
         if get_mechanism_list(slot_id, std::ptr::null_mut(), &mut count) != 0 {
             return None;

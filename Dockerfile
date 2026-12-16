@@ -44,7 +44,11 @@ LABEL org.opencontainers.image.title="openesign-api" \
 
 # ca-certificates — для HTTPS (TSA, Vault по TLS); libssl3 — динамическая
 # зависимость крипто-части; libsqlite3-0 — журнал доверенных сертификатов.
+# `upgrade` не для красоты: debian:bookworm-slim отстаёт от обновлений
+# безопасности, и Trivy в CI честно валит сборку на HIGH в bsdutils/libc-bin/
+# libzstd1. Обновляем пакеты базы, затем ставим нужное.
 RUN apt-get update \
+    && apt-get -y upgrade \
     && apt-get install -y --no-install-recommends \
         ca-certificates \
         libssl3 \

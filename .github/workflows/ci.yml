@@ -57,7 +57,7 @@ jobs:
           -p openesign-cli -p openesign-api --all-targets --locked -- -D warnings
 
       - name: Тесты
-        run: cargo test --workspace --exclude openesign-gui --jobs 2
+        run: cargo test --workspace --jobs 2
 
       - name: Тесты сервиса (smoke)
         run: cargo test -p openesign-api

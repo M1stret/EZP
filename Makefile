@@ -89,7 +89,7 @@ helm-lint: ## helm lint + template (нужен helm)
 
 .PHONY: test
 test: ## Тесты workspace
-	cargo test --workspace --exclude openesign-gui --jobs 2
+	cargo test --workspace --jobs 2
 
 .PHONY: ci
 ci: lint ## Локальный прогон CI-проверок

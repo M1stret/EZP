@@ -249,9 +249,10 @@ openesign cert-info | doctor | update-check | token-info
 
 ```bash
 cargo build --release            # workspace (без GUI)
-cargo test --workspace --exclude openesign-gui --jobs 2
+cargo test --workspace --jobs 2
 cargo test -p openesign-api      # smoke-тесты сервиса
-cargo clippy --workspace --exclude openesign-gui --all-targets -- -D warnings
+cargo clippy -p openesign-gost -p openesign-core -p openesign-pdf \
+  -p openesign-cli -p openesign-api --all-targets -- -D warnings
 cargo fmt --all -- --check
 make lint                        # быстрые проверки без docker/helm/terraform
 ```

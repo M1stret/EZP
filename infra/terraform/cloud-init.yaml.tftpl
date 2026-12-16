@@ -1,0 +1,23 @@
+#cloud-config
+# Подготовка узла: k3s одной командой + kubectl-алиас.
+# Для демо-стенда этого достаточно; в продакшене — управляемый кластер.
+package_update: true
+packages:
+  - curl
+  - ca-certificates
+
+write_files:
+  - path: /etc/rancher/k3s/config.yaml
+    permissions: "0600"
+    content: |
+      write-kubeconfig-mode: "0600"
+      # Отключаем встроенный traefik: для демо достаточно ClusterIP и port-forward.
+      disable:
+        - traefik
+
+runcmd:
+  - curl -sfL https://get.k3s.io | INSTALL_K3S_CHANNEL=${k3s_channel} sh -
+  - install -m 0755 /usr/local/bin/k3s /usr/local/bin/kubectl
+  - echo 'export KUBECONFIG=/etc/rancher/k3s/k3s.yaml' > /etc/profile.d/k3s.sh
+
+final_message: "k3s установлен, стенд готов"

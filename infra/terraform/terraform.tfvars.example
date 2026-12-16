@@ -1,0 +1,20 @@
+# Скопируйте в terraform.tfvars и подставьте свои значения.
+# Токен доступа (YC_TOKEN) и ID берутся из окружения, в файле их быть не должно:
+#   export YC_TOKEN=$(yc iam create-token)
+#   export YC_CLOUD_ID=$(yc config get cloud-id)
+#   export YC_FOLDER_ID=$(yc config get folder-id)
+
+cloud_id  = "b1gxxxxxxxxxxxxxxxxxx"
+folder_id = "b1gxxxxxxxxxxxxxxxxxx"
+zone      = "ru-central1-a"
+
+project_name = "openesign"
+vm_cores     = 2
+vm_memory_gb = 4
+vm_disk_gb   = 20
+
+ssh_public_key_path = "~/.ssh/id_ed25519.pub"
+ssh_allowed_cidrs   = ["0.0.0.0/0"]
+api_allowed_cidrs   = ["0.0.0.0/0"]
+
+deploy_chart = false

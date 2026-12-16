@@ -1,0 +1,115 @@
+# Значения по умолчанию для чарта openesign.
+# Всё, что относится к секретам, здесь только в виде ссылок на существующие
+# Secret/CSI/Vault — самих секретов в values быть не должно.
+
+replicaCount: 2
+
+image:
+  repository: ghcr.io/m1stret/openesign-api
+  # Тег по умолчанию — версия приложения. В CI переопределяется на github.sha.
+  tag: "0.3.1"
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+serviceAccount:
+  create: true
+  annotations: {}
+  name: ""
+
+podAnnotations:
+  prometheus.io/scrape: "true"
+  prometheus.io/port: "8080"
+  prometheus.io/path: /metrics
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  fsGroup: 65532
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext: {}
+
+service:
+  type: ClusterIP
+  port: 80
+  targetPort: 8080
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+
+# Пробы бьют в /healthz. Liveness намеренно не зависит от Vault:
+# иначе недоступный Vault превращается в цикл перезапусков здоровых подов.
+probes:
+  liveness:
+    path: /healthz
+    initialDelaySeconds: 10
+    periodSeconds: 15
+    timeoutSeconds: 3
+    failureThreshold: 3
+  readiness:
+    path: /healthz
+    initialDelaySeconds: 5
+    periodSeconds: 10
+    timeoutSeconds: 3
+    failureThreshold: 3
+
+# Ключ подписи из HashiCorp Vault (KV v2). Если enabled=false, сервис берёт
+# ключ из файла — см. .Values.keyFile и вариaнт с Secret ниже.
+vault:
+  enabled: true
+  addr: http://vault.vault.svc.cluster.local:8200
+  secretPath: secret/data/openesign
+  # Роль Kubernetes-auth в Vault; токен выдаёт Vault Agent Injector.
+  role: openesign
+  # Аннотации Vault Agent Injector (docs/secrets.md, вариант B).
+  agentInjector:
+    enabled: false
+
+# Файловый ключ: монтируется в /etc/openesign из Secret (docs/secrets.md).
+keyFile:
+  enabled: false
+  secretName: openesign-key
+  mountPath: /etc/openesign
+  # base64 от содержимого .pfx. В git не хранится: передаётся при установке
+  # (--set-file) или приходит из External Secrets Operator.
+  pfxBase64: ""
+
+env:
+  logLevel: info
+  # Смонтированный каталог для временных данных. readOnlyRootFilesystem=true,
+  # поэтому единственная запись идёт сюда (emptyDir).
+  dataDir: /tmp/openesign
+
+serviceMonitor:
+  enabled: true
+  interval: 30s
+  scrapeTimeout: 10s
+  labels: {}
+
+ingress:
+  enabled: false
+  className: nginx
+  annotations: {}
+  hosts:
+    - host: openesign.local
+      paths:
+        - path: /
+          pathType: Prefix
+  tls: []
+
+networkPolicy:
+  enabled: false
+
+nodeSelector: {}
+tolerations: []
+affinity: {}

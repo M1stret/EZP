@@ -1,0 +1,18 @@
+apiVersion: v2
+name: openesign
+description: HTTP-сервис ГОСТ-подписи и проверки PDF (демо-стенд, не для продакшена)
+type: application
+version: 0.1.0
+appVersion: "0.3.1"
+kubeVersion: ">=1.25.0-0"
+keywords:
+  - pdf
+  - signature
+  - gost
+  - devops-demo
+home: https://github.com/M1stret/OpenESign
+sources:
+  - https://github.com/M1stret/OpenESign
+maintainers:
+  - name: M1stret
+    url: https://github.com/M1stret

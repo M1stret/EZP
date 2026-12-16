@@ -1,0 +1,27 @@
+Установлен чарт {{ .Chart.Name }} {{ .Chart.Version }} ({{ .Release.Name }}, namespace {{ .Release.Namespace }}).
+
+1. Проверить поды:
+   kubectl -n {{ .Release.Namespace }} get pods -l app.kubernetes.io/name={{ include "openesign.name" . }}
+
+2. Проверить сервис изнутри кластера:
+   kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "openesign.fullname" . }} 8080:{{ .Values.service.port }}
+   curl -s localhost:8080/healthz && curl -s localhost:8080/metrics | head
+
+3. Ключ подписи:
+{{- if .Values.vault.enabled }}
+   Vault включён: сервис читает секрет {{ .Values.vault.secretPath }} (поле `key`, base64).
+   Токен берётся из Secret `openesign-vault-token`; если его нет — под упадёт
+   на старте с понятной ошибкой. Как его создать: docs/secrets.md.
+{{- else }}
+   Vault выключен: ключ берётся из Secret {{ include "openesign.keySecretName" . }}.
+{{- end }}
+
+4. Метрики:
+{{- if .Values.serviceMonitor.enabled }}
+   ServiceMonitor создан, Prometheus Operator подхватит цель автоматически.
+{{- else }}
+   ServiceMonitor выключен; аннотации prometheus.io/scrape на поде остались,
+   их достаточно для Prometheus в режиме kubernetes_sd.
+{{- end }}
+
+Демо-стенд: не для продакшена. TLS, rate-limit и аутентификация не настроены.

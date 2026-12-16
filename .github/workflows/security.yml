@@ -45,7 +45,7 @@ jobs:
         with:
           components: miri, rust-src
       - uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
-      - name: Miri: примитивы ГОСТ (256 и 512)
+      - name: "Miri: примитивы ГОСТ (256 и 512)"
         run: cargo miri test -p openesign-gost --lib -- --test-threads=1
         env:
           MIRIFLAGS: -Zmiri-disable-isolation

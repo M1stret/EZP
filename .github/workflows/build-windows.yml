@@ -50,12 +50,24 @@ jobs:
         # pyHanko ГОСТ не умеет, поэтому ГОСТ-подпись проверяет он (раздел G интеропа).
         run: python -m pip install --quiet pyhanko cryptography gostcrypto
 
-      - name: Extract Python version from git history (for interop)
+      # Эталонная Python-версия программы лежит в истории репозитория (каталог
+      # `esign/`). Коммит ищем, а не хардкодим: после переписывания истории
+      # хэши меняются, и жёсткая ссылка молча ломает сборку.
+      - name: Достать Python-версию из истории (для интеропа)
         shell: bash
         run: |
           PYAPP="$(cygpath -u "$RUNNER_TEMP")/pyapp"
           mkdir -p "$PYAPP"
-          git archive 69f7196 esign | tar -x -C "$PYAPP"
+          SHA=""
+          for c in $(git rev-list HEAD -- esign | head -50); do
+            if git cat-file -e "$c:esign/generate_cert.py" 2>/dev/null; then SHA="$c"; break; fi
+          done
+          if [ -z "$SHA" ]; then
+            echo "::error::в истории не найден каталог esign (эталонная Python-версия)"
+            exit 1
+          fi
+          echo "эталонная версия: $SHA"
+          git archive "$SHA" esign | tar -x -C "$PYAPP"
           echo "PYAPP=$PYAPP" >> "$GITHUB_ENV"
 
       - name: Interop Rust ↔ Python (+ ГОСТ, раздел G)

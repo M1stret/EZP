@@ -50,6 +50,9 @@
 * **Подпись Windows-сборок** (SignPath Foundation / Azure Trusted Signing) —
   см. `docs/RELEASE.md` §2.
 * **Linux-пакеты** (`.deb`, AppImage) и macOS-сборка (см. ниже про GUI).
+* **Замена `chrono`** (RUSTSEC-2026-0543: unmaintained, не уязвимость). Крейт
+  используется в журнале, конфиге и отчётах; переход на `time`/`jiff` —
+  плановый рефакторинг, в `deny.toml` исключение с причиной и датой пересмотра.
 * **Замена GPL-крейта `pdf_signer`** или явный переход на GPL-3.0 —
   см. `docs/LICENSE-NOTES.md`.
 * **Длительный фаззинг** (ночные прогоны, корпус в репозитории).

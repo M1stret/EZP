@@ -14,6 +14,8 @@ chrono.workspace = true
 sha2.workspace = true
 hex.workspace = true
 zeroize.workspace = true
+# Constant-time сравнение секрет-зависимых байтов (см. SECURITY.md §4.2)
+subtle = "2"
 dirs.workspace = true
 hostname.workspace = true
 rcgen = { version = "0.14", features = ["pem", "x509-parser"] }
@@ -47,3 +49,7 @@ rusqlite = "0.32"
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = ["Win32_System_Memory"] }
 rusqlite = { version = "0.32", features = ["bundled"] }
+
+[dev-dependencies]
+# Property-based тесты: свойства, а не один пример (SECURITY.md §4.3).
+proptest = "1"

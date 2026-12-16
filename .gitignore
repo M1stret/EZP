@@ -11,3 +11,8 @@ Thumbs.db
 /config.json
 /trust/*.pem
 /revoked_fingerprints.txt
+
+# фаззинг: артефакты прогонов и цель сборки
+/fuzz/target/
+/fuzz/artifacts/
+/fuzz/corpus/

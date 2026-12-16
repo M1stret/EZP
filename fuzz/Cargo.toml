@@ -1,0 +1,45 @@
+[package]
+name = "openesign-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+openesign-core = { path = "../crates/openesign-core" }
+openesign-pdf = { path = "../crates/openesign-pdf" }
+
+# Таргеты фаззинга (SECURITY.md §4.1). Каждый — отдельный бинарник libFuzzer.
+[[bin]]
+name = "der_cert"
+path = "fuzz_targets/der_cert.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "der_key"
+path = "fuzz_targets/der_key.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "der_cms"
+path = "fuzz_targets/der_cms.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pdf_doc"
+path = "fuzz_targets/pdf_doc.rs"
+test = false
+doc = false
+bench = false
+
+[profile.release]
+debug = 1

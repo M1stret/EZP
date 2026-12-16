@@ -1,0 +1,37 @@
+name: Идея или улучшение
+description: Новая возможность, сценарий использования, вопрос по криптографии
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Какую задачу хотите решить
+      description: Сценарий, а не решение. «Подписываю акты в день по 50 штук, нужно…»
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Как это могло бы выглядеть
+      placeholder: Команда, флаг, поведение GUI
+  - type: dropdown
+    id: area
+    attributes:
+      label: Область
+      options:
+        - ГОСТ-подпись (PKIX/CMS/PDF)
+        - Токены PKCS#11
+        - PDF (штамп, TSA/LTV)
+        - CLI
+        - GUI
+        - Документация
+        - Сборка и CI
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Что уже пробовали / чем пользуетесь сейчас
+  - type: markdown
+    attributes:
+      value: |
+        Планы по крупным направлениям — в `docs/ROADMAP.md`. Если ваша идея там
+        уже есть, лучше прокомментировать существующий пункт.

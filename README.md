@@ -118,11 +118,22 @@ openesign sign док.pdf --algo gost2012-256          # ГОСТ-подпись
 openesign sign-file документ.docx --algo gost2012-256   # → документ.docx.sig (ГОСТ CMS)
 openesign sign-file документ.docx --algo gost2012-512   # то же 512-битным ключом
 openesign verify док_signed.pdf                     # проверка (алгоритм определяется по подписи)
+openesign verify-file документ.docx документ.docx.sig --json   # машинный результат
 ```
+
+`--json` и `--verbose` работают с любой командой; коды возврата стабильны —
+см. [`docs/CLI.md`](docs/CLI.md).
 
 512-битный ключ лежит в отдельных файлах (`gost512_key.der` / `gost512_cert.der`),
 поэтому 256-битный ключ в том же каталоге не затирается. Профиль определяется по
 OID ключа: 512-битную подпись нельзя проверить как 256-битную и наоборот.
+
+**Известные ограничения (v0.3.0, честно):** подпись PDF 512-битным ключом не
+поддерживается (нужен 256-битный или `sign-file`); ГОСТ-512 на токене — нет;
+живой носитель Рутокен/JaCarta не проверялся ни разу (только мок); метки
+доверенного времени (TSA), LTV и проверки CRL/OCSP нет; релизные `.exe` не
+подписаны кодом; незакрытая лицензионная деталь — см. `docs/LICENSE-NOTES.md`.
+Планы — `docs/ROADMAP.md`, модель угроз — `SECURITY.md`.
 
 ГОСТ-ключ — **УНЭП-класс**: программный ключ в файле `gost_key.der`, без пароля
 (защищён правами доступа каталога), реализация не constant-time и не
@@ -138,11 +149,11 @@ OID ключа: 512-битную подпись нельзя проверить 
 ## Что умеет консольная утилита
 
 ```text
-openesign generate [--algo rsa|gost2012-256]     создать ключ и сертификат
+openesign generate [--algo rsa|gost2012-256|gost2012-512]   создать ключ и сертификат
 openesign sign док.pdf [подпись.pdf] [--invisible] [--allow-active] [--algo auto|gost2012-256]
 openesign batch папка                            подписать все PDF в папке
 openesign batch-files папка                      подписать любые файлы (получатся .sig рядом)
-openesign sign-file документ.docx [--algo ...]    → документ.docx.sig
+openesign sign-file документ.docx [--algo auto|gost2012-256|gost2012-512]   → документ.docx.sig
 openesign verify док.pdf [--report отчёт.pdf]     PDF- или текстовый отчёт о проверке
 openesign verify-file документ.docx документ.docx.sig
 openesign journal [--csv журнал.csv]             показать журнал / выгрузить CSV
@@ -291,3 +302,18 @@ MIT **или** Apache-2.0 — на выбор, как принято в Rust-э�
 * [docs/pkcs11.md](docs/pkcs11.md) — подпись с токена (PKCS#11)
 * [docs/SMARTSCREEN.md](docs/SMARTSCREEN.md) — почему предупреждение SmartScreen и что делать
 * [CHANGELOG.md](CHANGELOG.md) — что менялось от версии к версии
+
+## Безопасность и участие
+
+| Документ | О чём |
+|---|---|
+| [`SECURITY.md`](SECURITY.md) | модель угроз: активы, векторы, таблица мер, что проверено **и что нет**; как сообщить об уязвимости |
+| [`CONTRIBUTING.md`](CONTRIBUTING.md) | как помочь: тестирование на носителях, аудит, документация; стандарты кода |
+| [`docs/CLI.md`](docs/CLI.md) | коды возврата, `--json`, `--verbose` — для скриптов и CI |
+| [`docs/RELEASE.md`](docs/RELEASE.md) | как выпускается релиз, проверка SHA-256, подпись кода Windows |
+| [`docs/ROADMAP.md`](docs/ROADMAP.md) | что дальше и почему в таком порядке |
+| [`docs/LICENSE-NOTES.md`](docs/LICENSE-NOTES.md) | лицензии зависимостей (в том числе GPL-крейт в поставке) |
+
+Проверки в CI: `fmt`/`clippy`/тесты, ГОСТ-интероп (`gostcrypto`, `gost-engine`),
+независимая проверка ГОСТ-512, `cargo-deny`, Miri, фаззинг парсеров, сборка под
+Windows/Linux/macOS.

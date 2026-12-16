@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Проблема безопасности
+    url: https://github.com/M1stret/OpenESign/security/advisories/new
+    about: Не создавайте публичный issue — сообщите приватно (см. SECURITY.md)
+  - name: Документация
+    url: https://github.com/M1stret/OpenESign/tree/main/docs
+    about: Отчёты, PKCS#11, план работ, релизы

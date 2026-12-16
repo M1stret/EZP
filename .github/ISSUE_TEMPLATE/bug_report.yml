@@ -1,0 +1,77 @@
+name: Ошибка в работе программы
+description: Подпись не создаётся, проверка не проходит, GUI падает
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Важно:** проблемы **безопасности** сюда не пишите — см. `SECURITY.md`
+        (GitHub → Security → Report a vulnerability).
+        Никогда не прикладывайте реальные ключи, пароли, PIN и подписи.
+  - type: input
+    id: version
+    attributes:
+      label: Версия OpenESign
+      description: Вывод `openesign --version`
+      placeholder: openesign 0.3.0
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: ОС и разрядность
+      placeholder: Windows 11 24H2 x64 / Ubuntu 24.04 / macOS 15
+    validations:
+      required: true
+  - type: input
+    id: rust
+    attributes:
+      label: Версия Rust (если собирали из исходников)
+      placeholder: rustc 1.90.0
+  - type: textarea
+    id: steps
+    attributes:
+      label: Шаги воспроизведения
+      description: Команды целиком, по порядку
+      placeholder: |
+        1. openesign generate --algo gost2012-256
+        2. openesign sign-file doc.pdf
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Ожидаемое поведение
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Фактическое поведение
+      description: Текст ошибки и код возврата (`echo $?`)
+    validations:
+      required: true
+  - type: dropdown
+    id: key
+    attributes:
+      label: Чем подписывали
+      options:
+        - Ключ в файле (data\cert)
+        - Токен PKCS#11
+        - Не относится к подписи
+  - type: textarea
+    id: logs
+    attributes:
+      label: Вывод `openesign doctor --json` и журнал (без персональных данных)
+      description: Проверьте, что в выводе нет серийного номера токена, ФИО и путей с вашим именем
+      render: json
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: Подтверждение
+      options:
+        - label: В отчёте нет реальных ключей, паролей, PIN и личных сертификатов
+          required: true
+        - label: Это не проблема безопасности (те — через SECURITY.md)
+          required: true

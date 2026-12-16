@@ -306,9 +306,13 @@ impl Audit {
                 result.as_deref().unwrap_or(""),
                 extra.as_deref().unwrap_or(""),
             ];
-            if prev_h.as_deref().unwrap_or("") != prev
-                || hash_row(&prev, &fields) != row_h.as_deref().unwrap_or("")
-            {
+            // [CT] Сравнение без раннего выхода: обычное `!=` выходит на первом
+            // несовпавшем байте, и по времени ответа можно было бы подбирать
+            // хэш цепочки по префиксу. См. `ct` и SECURITY.md §4.2.
+            let prev_ok = crate::ct::eq_str(prev_h.as_deref().unwrap_or(""), &prev);
+            let row_ok =
+                crate::ct::eq_str(&hash_row(&prev, &fields), row_h.as_deref().unwrap_or(""));
+            if !(prev_ok && row_ok) {
                 return Ok((false, count));
             }
             prev = row_h.unwrap_or_default();

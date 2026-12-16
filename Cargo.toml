@@ -18,7 +18,7 @@ default-members = [
     "crates/openesign-pdf",
     "crates/openesign-cli",
 ]
-exclude = ["crates/openesign-gui", "third_party/pdf_signer"]
+exclude = ["crates/openesign-gui", "third_party/pdf_signer", "fuzz"]
 
 [workspace.package]
 edition = "2021"

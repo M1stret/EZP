@@ -1,0 +1,85 @@
+name: Безопасность (зависимости, unsafe, фаззинг)
+
+# Три ворот, которых не было раньше:
+#   1. `cargo-deny` — уязвимости, лицензии, источники крейтов (deny.toml);
+#   2. Miri — неопределённое поведение в наших крейтах без C-зависимостей;
+#   3. фаззинг парсеров — короткий прогон на каждый push.
+#
+# Фаззинг не доказывает отсутствие ошибок: он повышает шанс, что мусорный вход
+# найдёт проблему у нас, а не у пользователя. Найденный вход сохраняется
+# libFuzzer в `fuzz/artifacts/` — такие файлы обязаны попадать в репозиторий
+# как регрессионные примеры (см. CONTRIBUTING.md).
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deny:
+    name: Зависимости (cargo-deny)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: EmbarkStudios/cargo-deny-action@2739ab21c6af9681b483ae4fe5f3d56604407b2b # v2
+        with:
+          command: check advisories bans licenses sources
+          arguments: --all-features
+          manifest-path: ./Cargo.toml
+          log-level: warn
+
+  miri:
+    name: Miri (unsafe / UB)
+    runs-on: ubuntu-latest
+    # Miri интерпретирует код — медленно. Гоняем только там, где нет C-кода:
+    # ядро тянет aws-lc-sys и rusqlite, а openesign-gost — чистый Rust.
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: miri, rust-src
+      - uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
+      - name: Miri: примитивы ГОСТ (256 и 512)
+        run: cargo miri test -p openesign-gost --lib -- --test-threads=1
+        env:
+          MIRIFLAGS: -Zmiri-disable-isolation
+
+  fuzz:
+    name: Фаззинг парсеров (DER, CMS, PDF)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@nightly
+      - uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
+        with:
+          workspaces: fuzz
+      - name: Зависимости (cmake/OpenSSL — для aws-lc и pdf_signer)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq cmake libssl-dev pkg-config
+      - name: cargo-fuzz
+        run: cargo install cargo-fuzz --locked
+      # -runs ограничивает прогон: важна регулярность, а не глубина.
+      # -max_total_time оставлен как страховка от «повисшего» таргета.
+      - name: Прогон таргетов
+        run: |
+          set -euo pipefail
+          cd fuzz
+          for t in der_cert der_key der_cms pdf_doc; do
+            echo "=== $t ==="
+            cargo fuzz run "$t" -- -runs=1500 -max_total_time=180 -rss_limit_mb=4096
+          done
+      - name: Найденные входы (регрессионные примеры)
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: fuzz-artifacts
+          path: fuzz/artifacts/
+          if-no-files-found: ignore

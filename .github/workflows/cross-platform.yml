@@ -1,0 +1,56 @@
+name: Сборка под три платформы
+
+# GUI собирается только на Windows (Tauri + WebView2), но CLI и ядро обязаны
+# собираться везде: иначе «работает у меня» превращается в сюрприз для
+# пользователя Linux/macOS. Тесты — только те, что не требуют системных
+# секретов и моков носителя.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@stable # NB: имя ref = выбор toolchain, SHA-pin сломал бы его
+      - uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
+
+      - name: Зависимости (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq cmake libssl-dev pkg-config
+
+      - name: Разбор всех крейтов workspace
+        run: cargo check --workspace --locked --all-targets
+
+      - name: Тесты ядра и ГОСТ-примитивов
+        run: cargo test --locked -p openesign-gost -p openesign-core --lib
+
+      - name: Property-тесты (свойства, а не примеры)
+        run: cargo test --locked -p openesign-gost -p openesign-core --test properties
+
+      - name: Сборка CLI
+        run: cargo build --locked --release -p openesign-cli
+
+      - name: Версия собранного бинарника
+        shell: bash
+        run: |
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            ./target/release/openesign.exe --version
+          else
+            ./target/release/openesign --version
+          fi

@@ -41,6 +41,15 @@ use openesign_core::config::Config;
 struct Cli {
     #[command(subcommand)]
     command: Commands,
+
+    /// Машинно-читаемый вывод: результат — один JSON-объект в stdout,
+    /// человекочитаемый текст — в stderr. Для скриптов и CI.
+    #[arg(long, global = true)]
+    json: bool,
+
+    /// Подробности (пути, профиль, размеры) — в stderr. Не влияет на результат.
+    #[arg(long, short = 'v', global = true)]
+    verbose: bool,
 }
 
 #[derive(Subcommand)]
@@ -185,12 +194,78 @@ impl TokenArgs {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Вывод: человекочитаемый текст и машинный JSON
+// ---------------------------------------------------------------------------
+//
+// Зачем глобальные `--json`/`--verbose`, а не флаги у каждой команды: скрипт
+// вызывает `openesign sign-file x.pdf --json` и разбирает один объект, не
+// завися от того, какую команду он выбрал. Человекочитаемые строки в режиме
+// `--json` не теряются — они уходят в stderr, поэтому подсказки остаются
+// видимыми, а stdout остаётся чистым.
+//
+// Коды возврата стабильны и от режима вывода не зависят (docs/CLI.md).
+
+static JSON_MODE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static VERBOSE_MODE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Печатался ли уже JSON-результат: чтобы при ошибке не было двух объектов.
+static JSON_PRINTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn json_mode() -> bool {
+    JSON_MODE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+fn verbose_mode() -> bool {
+    VERBOSE_MODE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Обычный вывод программы. В режиме `--json` уходит в stderr.
+macro_rules! say {
+    ($($arg:tt)*) => {{
+        if crate::json_mode() {
+            eprintln!($($arg)*);
+        } else {
+            println!($($arg)*);
+        }
+    }};
+}
+
+/// Подробности: печатаются только с `--verbose`, всегда в stderr.
+macro_rules! vsay {
+    ($($arg:tt)*) => {{
+        if crate::verbose_mode() {
+            eprintln!($($arg)*);
+        }
+    }};
+}
+
+/// Результат в stdout — один JSON-объект (только в режиме `--json`).
+fn json_out(value: serde_json::Value) {
+    if json_mode() {
+        match serde_json::to_string(&value) {
+            Ok(text) => {
+                println!("{text}");
+                JSON_PRINTED.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+            Err(e) => eprintln!("ОШИБКА: не удалось собрать JSON: {e}"),
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    match run(cli.command) {
-        Ok(code) => ExitCode::from(code),
-        Err(code) => ExitCode::from(code),
+    JSON_MODE.store(cli.json, std::sync::atomic::Ordering::Relaxed);
+    VERBOSE_MODE.store(cli.verbose, std::sync::atomic::Ordering::Relaxed);
+    let code = match run(cli.command) {
+        Ok(code) => code,
+        Err(code) => code,
+    };
+    // В режиме `--json` скрипт должен видеть исход и при ошибке: текст ошибки
+    // ушёл в stderr, здесь — машиночитаемый факт.
+    if json_mode() && code != 0 && !JSON_PRINTED.load(std::sync::atomic::Ordering::Relaxed) {
+        json_out(serde_json::json!({"ok": false, "exit_code": code}));
     }
+    ExitCode::from(code)
 }
 
 fn run(cmd: Commands) -> Result<u8, u8> {
@@ -398,12 +473,12 @@ fn cmd_doctor(cfg: &Config, json: bool) -> Result<u8, u8> {
         return if problems == 0 { Ok(0) } else { Err(1) };
     }
 
-    println!("OpenESign — диагностика\n");
-    println!(
+    say!("OpenESign — диагностика\n");
+    say!(
         "Каталог данных : {}",
         report["data_dir"].as_str().unwrap_or("")
     );
-    println!(
+    say!(
         "config.json    : {}{}",
         report["config_path"].as_str().unwrap_or(""),
         if report["config_exists"].as_bool().unwrap_or(false) {
@@ -415,68 +490,68 @@ fn cmd_doctor(cfg: &Config, json: bool) -> Result<u8, u8> {
 
     let cert = &report["certificate"];
     if cert["present"].as_bool().unwrap_or(false) {
-        println!(
+        say!(
             "Сертификат     : {}, {}",
             cert["common_name"].as_str().unwrap_or("?"),
             cert["organization"].as_str().unwrap_or("")
         );
         match cert["state"].as_str().unwrap_or("ok") {
-            "expired" => println!(
+            "expired" => say!(
                 "  ✗ СРОК ДЕЙСТВИЯ ИСТЁК ({} дн.)",
                 cert["days_left"].as_i64().unwrap_or(0)
             ),
-            "expiring" => println!(
+            "expiring" => say!(
                 "  ⚠ истекает через {} дн. — запланируйте продление",
                 cert["days_left"].as_i64().unwrap_or(0)
             ),
-            _ => println!(
+            _ => say!(
                 "  ✓ действует ещё {} дн.",
                 cert["days_left"].as_i64().unwrap_or(0)
             ),
         }
     } else {
-        println!("Сертификат     : не создан → openesign generate");
+        say!("Сертификат     : не создан → openesign generate");
     }
 
     match report["pfx"]["state"].as_str().unwrap_or("") {
-        "readable_without_password" => println!("cert.pfx       : читается без пароля"),
-        "missing" => println!("cert.pfx       : нет"),
-        "password_protected" => println!("cert.pfx       : есть (защищён паролем — это нормально)"),
-        _ => println!(
+        "readable_without_password" => say!("cert.pfx       : читается без пароля"),
+        "missing" => say!("cert.pfx       : нет"),
+        "password_protected" => say!("cert.pfx       : есть (защищён паролем — это нормально)"),
+        _ => say!(
             "cert.pfx       : ✗ ошибка чтения: {}",
             report["pfx"]["error"].as_str().unwrap_or("")
         ),
     }
 
-    println!(
+    say!(
         "Доверенные     : {} сертификат(ов) (cert.pem + trust/*.pem)",
         report["trusted_certificates"].as_u64().unwrap_or(0)
     );
-    println!(
+    say!(
         "Отозванные     : {} отпечатк(ов) в revoked_fingerprints.txt",
         report["revoked_fingerprints"].as_u64().unwrap_or(0)
     );
 
     let audit = &report["audit"];
     match audit["ok"].as_bool() {
-        Some(true) => println!(
+        Some(true) => say!(
             "Журнал        : ✓ цепочка целостна, {} записей",
             audit["records"].as_u64().unwrap_or(0)
         ),
-        Some(false) => println!(
+        Some(false) => say!(
             "Журнал        : ✗ ЦЕПОЧКА НАРУШЕНА ({} записей)",
             audit["records"].as_u64().unwrap_or(0)
         ),
-        None => println!(
+        None => say!(
             "Журнал        : ? {}",
             audit["error"].as_str().unwrap_or("недоступен")
         ),
     }
 
     if report["font"]["ok"].as_bool().unwrap_or(false) {
-        println!("Шрифт штампа  : ✓ найден (кириллица)");
+        say!("Шрифт штампа  : ✓ найден (кириллица)");
     } else {
-        println!(
+        say!(
             "Шрифт штампа  : ✗ {}",
             report["font"]["error"].as_str().unwrap_or("")
         );
@@ -484,14 +559,14 @@ fn cmd_doctor(cfg: &Config, json: bool) -> Result<u8, u8> {
 
     let tsa = &report["tsa"];
     if !tsa["configured"].as_bool().unwrap_or(false) {
-        println!("TSA            : не задан — подписи без метки времени (B-B)");
+        say!("TSA            : не задан — подписи без метки времени (B-B)");
     } else if tsa["reachable"].as_bool().unwrap_or(false) {
-        println!(
+        say!(
             "TSA            : ✓ {} доступен",
             tsa["url"].as_str().unwrap_or("")
         );
     } else {
-        println!(
+        say!(
             "TSA            : ✗ {} недоступен{}",
             tsa["url"].as_str().unwrap_or(""),
             tsa["error"]
@@ -503,9 +578,9 @@ fn cmd_doctor(cfg: &Config, json: bool) -> Result<u8, u8> {
 
     let pkcs11 = &report["pkcs11"];
     if !pkcs11["configured"].as_bool().unwrap_or(false) {
-        println!("PKCS#11        : не задан (OPENESIGN_TOKEN_MODULE) — проверка пропущена");
+        say!("PKCS#11        : не задан (OPENESIGN_TOKEN_MODULE) — проверка пропущена");
     } else if pkcs11["reachable"].as_bool().unwrap_or(false) {
-        println!(
+        say!(
             "PKCS#11        : ✓ {} — слотов с токеном: {}, сертификатов: {}",
             pkcs11["module"].as_str().unwrap_or(""),
             pkcs11["slots_with_token"].as_u64().unwrap_or(0),
@@ -514,12 +589,12 @@ fn cmd_doctor(cfg: &Config, json: bool) -> Result<u8, u8> {
         let g256 = pkcs11["gost_256_slots"].as_u64().unwrap_or(0);
         let g512 = pkcs11["gost_512_slots"].as_u64().unwrap_or(0);
         if g256 > 0 || g512 > 0 {
-            println!("  ГОСТ 2012      : слотов с подписью 256 — {g256}, 512 — {g512}");
+            say!("  ГОСТ 2012      : слотов с подписью 256 — {g256}, 512 — {g512}");
         } else {
-            println!("  ГОСТ 2012      : ни один слот не рекламирует ГОСТ-механизмы подписи");
+            say!("  ГОСТ 2012      : ни один слот не рекламирует ГОСТ-механизмы подписи");
         }
     } else {
-        println!(
+        say!(
             "PKCS#11        : ✗ {} недоступен{}",
             pkcs11["module"].as_str().unwrap_or(""),
             pkcs11["error"]
@@ -529,12 +604,12 @@ fn cmd_doctor(cfg: &Config, json: bool) -> Result<u8, u8> {
         );
     }
 
-    println!();
+    say!();
     if problems == 0 {
-        println!("ИТОГ: проблем не найдено.");
+        say!("ИТОГ: проблем не найдено.");
         Ok(0)
     } else {
-        println!("ИТОГ: замечаний — {problems}.");
+        say!("ИТОГ: замечаний — {problems}.");
         Err(1)
     }
 }
@@ -548,18 +623,20 @@ fn cmd_update_check(json: bool) -> Result<u8, u8> {
                     serde_json::to_string_pretty(&info).unwrap_or_else(|_| "{}".to_string())
                 );
             } else if info.update_available {
-                println!(
+                say!(
                     "Доступна новая версия OpenESign: {} (у вас {}).\nСкачать: {}",
-                    info.latest, info.current, info.url
+                    info.latest,
+                    info.current,
+                    info.url
                 );
             } else {
-                println!("У вас актуальная версия OpenESign ({}).", info.current);
+                say!("У вас актуальная версия OpenESign ({}).", info.current);
             }
             Ok(0)
         }
         Err(e) => {
             if json {
-                println!(
+                say!(
                     "{}",
                     serde_json::json!({
                         "tool": "esign-update-check",
@@ -678,7 +755,7 @@ fn read_password_no_echo() -> std::io::Result<String> {
         let mut line = String::new();
         let r = std::io::stdin().read_line(&mut line);
         libc::tcsetattr(fd, libc::TCSANOW, &orig);
-        println!();
+        say!();
         r?;
         Ok(line.trim_end_matches(['\r', '\n']).to_string())
     }
@@ -774,34 +851,54 @@ fn cmd_generate(cfg: &Config, algo: &str) -> Result<u8, u8> {
         );
         return Err(2);
     }
-    println!("Пароль задаётся один раз при создании ключа и НЕ сохраняется в файлах.");
+    say!("Пароль задаётся один раз при создании ключа и НЕ сохраняется в файлах.");
     let pw = key_password("создание ключа")?;
     if let Some(ref p) = pw {
         for w in openesign_core::certgen::check_password_strength(p) {
-            println!("! Слабый пароль: {w}");
+            say!("! Слабый пароль: {w}");
         }
     } else {
-        println!("! ВНИМАНИЕ: ключ будет создан БЕЗ пароля. Это небезопасно.");
+        say!("! ВНИМАНИЕ: ключ будет создан БЕЗ пароля. Это небезопасно.");
     }
     let info = openesign_core::certgen::generate_certificate(cfg, pw.as_deref()).map_err(|e| {
         eprintln!("ОШИБКА: {e}");
         1u8
     })?;
     if let Some(a) = &info.archived {
-        println!("Старый сертификат перемещён в: {}", a.display());
+        say!("Старый сертификат перемещён в: {}", a.display());
     }
-    println!("\n=== Готово ===");
-    println!(
+    say!("\n=== Готово ===");
+    say!(
         "Ключ+сертификат : {} (PBES2/AES-256, {} итераций)",
         info.pfx_path.display(),
         openesign_core::certgen::KDF_ROUNDS
     );
-    println!("Сертификат      : {}", info.cert_path.display());
-    println!("Владелец (CN)  : {}", info.common_name);
-    println!("Серийный номер : {}", info.serial_hex);
-    println!("Действителен   : {} — {}", info.not_before, info.not_after);
-    println!("Отпечаток SHA-256:\n  {}", info.fingerprint_grouped);
-    println!("\n! Никому не передавайте cert.pfx — это ваша подпись.");
+    say!("Сертификат      : {}", info.cert_path.display());
+    say!("Владелец (CN)  : {}", info.common_name);
+    say!("Серийный номер : {}", info.serial_hex);
+    say!("Действителен   : {} — {}", info.not_before, info.not_after);
+    say!("Отпечаток SHA-256:\n  {}", info.fingerprint_grouped);
+    say!("\n! Никому не передавайте cert.pfx — это ваша подпись.");
+    vsay!(
+        "RSA: ключ {} байт, KDF {} итераций, каталог данных {}",
+        std::fs::metadata(&info.pfx_path)
+            .map(|m| m.len())
+            .unwrap_or(0),
+        openesign_core::certgen::KDF_ROUNDS,
+        openesign_core::config::Config::data_dir().display()
+    );
+    json_out(serde_json::json!({
+        "ok": true,
+        "algo": "rsa",
+        "key": info.pfx_path.display().to_string(),
+        "cert": info.cert_path.display().to_string(),
+        "common_name": info.common_name,
+        "serial": info.serial_hex,
+        "not_before": info.not_before,
+        "not_after": info.not_after,
+        "fingerprint": info.fingerprint_grouped,
+        "kdf_rounds": openesign_core::certgen::KDF_ROUNDS,
+    }));
     Ok(0)
 }
 
@@ -847,15 +944,15 @@ fn cmd_generate_gost(cfg: &Config, profile: openesign_core::gost::GostAlg) -> Re
         1u8
     })?;
 
-    println!("Пароль задаётся один раз при создании ключа и НЕ сохраняется в файлах.");
+    say!("Пароль задаётся один раз при создании ключа и НЕ сохраняется в файлах.");
     let pw = key_password("создание ГОСТ-ключа")?;
     if let Some(ref p) = pw {
         for w in openesign_core::certgen::check_password_strength(p) {
-            println!("! Слабый пароль: {w}");
+            say!("! Слабый пароль: {w}");
         }
     } else {
-        println!("! ВНИМАНИЕ: ГОСТ-ключ будет создан БЕЗ пароля (открытый PKCS#8).");
-        println!(
+        say!("! ВНИМАНИЕ: ГОСТ-ключ будет создан БЕЗ пароля (открытый PKCS#8).");
+        say!(
             "  Любой, кто получит файл {}, сможет подписывать от вашего имени.",
             profile.key_file()
         );
@@ -877,14 +974,14 @@ fn cmd_generate_gost(cfg: &Config, profile: openesign_core::gost::GostAlg) -> Re
         return Err(1);
     }
 
-    println!(
+    say!(
         "\n=== Готово (ГОСТ Р 34.10-2012, {}, УНЭП) ===",
         match profile {
             gost::GostAlg::A256 => "256 бит",
             gost::GostAlg::A512 => "512 бит",
         }
     );
-    println!(
+    say!(
         "Ключ (PKCS#8)  : {}{}",
         key_path.display(),
         if pw.is_some() {
@@ -896,11 +993,11 @@ fn cmd_generate_gost(cfg: &Config, profile: openesign_core::gost::GostAlg) -> Re
             " (без пароля!)".to_string()
         }
     );
-    println!("Сертификат     : {}", cert_path.display());
-    println!("Корень доверия : {}", dir.join("cert.pem").display());
-    println!("Владелец (CN)  : {}", cfg.common_name);
-    println!("Срок действия  : {} дней", cfg.valid_days);
-    println!(
+    say!("Сертификат     : {}", cert_path.display());
+    say!("Корень доверия : {}", dir.join("cert.pem").display());
+    say!("Владелец (CN)  : {}", cfg.common_name);
+    say!("Срок действия  : {} дней", cfg.valid_days);
+    say!(
         "Хэш            : Стрибог-{} ({})",
         if profile == gost::GostAlg::A512 {
             512
@@ -909,15 +1006,35 @@ fn cmd_generate_gost(cfg: &Config, profile: openesign_core::gost::GostAlg) -> Re
         },
         profile.digest_oid()
     );
-    println!(
+    say!(
         "Подпись        : {} (параметры опущены, RFC 9215)",
         profile.sig_oid()
     );
-    println!("\n! Это УНЭП-класс (программный ключ), не УКЭП.");
-    println!(
+    say!("\n! Это УНЭП-класс (программный ключ), не УКЭП.");
+    say!(
         "! {} — ваша подпись, никому не передавайте.",
         profile.key_file()
     );
+    vsay!(
+        "ГОСТ: профиль {}, ключ {} байт, сертификат {} байт, KDF {} итераций",
+        profile.label(),
+        std::fs::metadata(&key_path).map(|m| m.len()).unwrap_or(0),
+        std::fs::metadata(&cert_path).map(|m| m.len()).unwrap_or(0),
+        gost::KEY_KDF_ROUNDS
+    );
+    json_out(serde_json::json!({
+        "ok": true,
+        "algo": if profile == gost::GostAlg::A512 { "gost2012-512" } else { "gost2012-256" },
+        "key": key_path.display().to_string(),
+        "cert": cert_path.display().to_string(),
+        "cert_pem": dir.join("cert.pem").display().to_string(),
+        "common_name": cfg.common_name,
+        "valid_days": cfg.valid_days,
+        "digest_oid": profile.digest_oid().to_string(),
+        "signature_oid": profile.sig_oid().to_string(),
+        "encrypted": pw.is_some(),
+        "kdf_rounds": gost::KEY_KDF_ROUNDS,
+    }));
     Ok(0)
 }
 
@@ -984,8 +1101,8 @@ fn cmd_sign(
     };
     match result {
         Ok(r) => {
-            println!("Подписано: {}", r.dst.display());
-            println!("Уровень PAdES: {}", r.pades);
+            say!("Подписано: {}", r.dst.display());
+            say!("Уровень PAdES: {}", r.pades);
             Ok(0)
         }
         Err(openesign_pdf::PdfError::ActiveContent(flags)) => {
@@ -1060,7 +1177,7 @@ fn cmd_batch(
         };
         match result {
             Ok(_) => {
-                println!(
+                say!(
                     "✓ подписан: {}",
                     src.file_name().unwrap_or_default().to_string_lossy()
                 );
@@ -1071,7 +1188,7 @@ fn cmd_batch(
                 ));
             }
             Err(openesign_pdf::PdfError::ActiveContent(_)) => {
-                println!(
+                say!(
                     "⚠ пропуск (активное содержимое): {}",
                     src.file_name().unwrap_or_default().to_string_lossy()
                 );
@@ -1082,7 +1199,7 @@ fn cmd_batch(
                 ));
             }
             Err(e) => {
-                println!(
+                say!(
                     "✗ ошибка: {} — {e}",
                     src.file_name().unwrap_or_default().to_string_lossy()
                 );
@@ -1099,9 +1216,9 @@ fn cmd_batch(
     ));
     let report_path = out_dir.join("_batch_report.txt");
     let _ = std::fs::write(&report_path, &report);
-    println!("\nГотово: {done} подписано, {skipped} пропущено, {failed} ошибок");
-    println!("Результаты: {}", out_dir.display());
-    println!("Отчёт     : {}", report_path.display());
+    say!("\nГотово: {done} подписано, {skipped} пропущено, {failed} ошибок");
+    say!("Результаты: {}", out_dir.display());
+    say!("Отчёт     : {}", report_path.display());
     if failed == 0 {
         Ok(0)
     } else {
@@ -1163,7 +1280,7 @@ fn cmd_batch_files(cfg: &Config, folder: &Path, token: &TokenArgs) -> Result<u8,
                 {
                     let _ = std::fs::remove_file(&produced);
                 }
-                println!(
+                say!(
                     "✓ подписан: {} (SHA-256: {})",
                     src.file_name().unwrap_or_default().to_string_lossy(),
                     openesign_core::config::fp_grouped(&hash)
@@ -1176,7 +1293,7 @@ fn cmd_batch_files(cfg: &Config, folder: &Path, token: &TokenArgs) -> Result<u8,
                 ));
             }
             Err(e) => {
-                println!(
+                say!(
                     "✗ ошибка: {} — {e}",
                     src.file_name().unwrap_or_default().to_string_lossy()
                 );
@@ -1191,9 +1308,9 @@ fn cmd_batch_files(cfg: &Config, folder: &Path, token: &TokenArgs) -> Result<u8,
     report.push_str(&format!("\nИтого: подписано {done}, ошибок {failed}\n"));
     let report_path = out_dir.join("_batch_report.txt");
     let _ = std::fs::write(&report_path, &report);
-    println!("\nГотово: {done} подписано, {failed} ошибок");
-    println!("Результаты: {}", out_dir.display());
-    println!("Отчёт     : {}", report_path.display());
+    say!("\nГотово: {done} подписано, {failed} ошибок");
+    say!("Результаты: {}", out_dir.display());
+    say!("Отчёт     : {}", report_path.display());
     if failed == 0 {
         Ok(0)
     } else {
@@ -1255,11 +1372,25 @@ fn cmd_sign_file(cfg: &Config, input: &Path, algo: &str, token: &TokenArgs) -> R
     };
     match result {
         Ok(hash) => {
-            println!("Подпись сохранена: {}.sig", input.display());
-            println!(
+            say!("Подпись сохранена: {}.sig", input.display());
+            say!(
                 "Уникальный номер подписи (SHA-256):\n  {}",
                 openesign_core::config::fp_grouped(&hash)
             );
+            let sig_path = format!("{}.sig", input.display());
+            vsay!(
+                "алгоритм {}, подпись {} байт, файл {} байт",
+                algo,
+                std::fs::metadata(&sig_path).map(|m| m.len()).unwrap_or(0),
+                std::fs::metadata(input).map(|m| m.len()).unwrap_or(0)
+            );
+            json_out(serde_json::json!({
+                "ok": true,
+                "input": input.display().to_string(),
+                "sig": sig_path,
+                "sha256": hash,
+                "algo": algo,
+            }));
             Ok(0)
         }
         Err(openesign_core::CoreError::BadPassword) => {
@@ -1277,9 +1408,9 @@ fn cmd_verify(cfg: &Config, input: &Path, report: Option<&Path>) -> Result<u8, u
     match openesign_pdf::check_pdf(input, cfg) {
         Ok(res) => {
             for s in &res.signatures {
-                println!("\n--- Подпись #{} ---", s.n);
-                println!("  Подписано : {}", s.signer);
-                println!(
+                say!("\n--- Подпись #{} ---", s.n);
+                say!("  Подписано : {}", s.signer);
+                say!(
                     "  Целостность документа: {}",
                     if s.intact {
                         "НЕ НАРУШЕНА"
@@ -1287,24 +1418,24 @@ fn cmd_verify(cfg: &Config, input: &Path, report: Option<&Path>) -> Result<u8, u
                         "НАРУШЕНА!"
                     }
                 );
-                println!(
+                say!(
                     "  Подпись математически верна: {}",
                     if s.valid { "да" } else { "НЕТ!" }
                 );
                 if s.revoked {
-                    println!("  ОТЗЫВ     : СЕРТИФИКАТ ОТОЗВАН!");
+                    say!("  ОТЗЫВ     : СЕРТИФИКАТ ОТОЗВАН!");
                 }
-                println!("  Доверие: {}", s.matched_by.as_deref().unwrap_or("НЕТ"));
-                println!(
+                say!("  Доверие: {}", s.matched_by.as_deref().unwrap_or("НЕТ"));
+                say!(
                     "  Отпечаток : {}",
                     openesign_core::config::fp_grouped(&s.fingerprint)
                 );
             }
             if let Some(rp) = report {
                 write_verify_report(input, &res, rp)?;
-                println!("Отчёт сохранён: {}", rp.display());
+                say!("Отчёт сохранён: {}", rp.display());
             }
-            println!(
+            say!(
                 "\nИТОГ: {}",
                 if res.ok {
                     "OK — документ подлинный и не изменялся."
@@ -1312,6 +1443,11 @@ fn cmd_verify(cfg: &Config, input: &Path, report: Option<&Path>) -> Result<u8, u
                     "ВНИМАНИЕ — проверка не пройдена."
                 }
             );
+            json_out(serde_json::json!({
+                "ok": res.ok,
+                "input": input.display().to_string(),
+                "report": report.map(|p| p.display().to_string()),
+            }));
             if res.ok {
                 Ok(0)
             } else {
@@ -1320,6 +1456,11 @@ fn cmd_verify(cfg: &Config, input: &Path, report: Option<&Path>) -> Result<u8, u
         }
         Err(e) => {
             eprintln!("{e}");
+            json_out(serde_json::json!({
+                "ok": false,
+                "reason": e.to_string(),
+                "input": input.display().to_string(),
+            }));
             Err(2)
         }
     }
@@ -1408,27 +1549,55 @@ fn write_verify_report(
 fn cmd_verify_file(cfg: &Config, input: &Path, sig: &Path) -> Result<u8, u8> {
     match openesign_core::cms::verify_detached(cfg, input, sig) {
         Ok(r) if r.ok => {
-            println!(
+            say!(
                 "OK: подпись верна, файл не изменялся — {}",
                 r.trusted_label
                     .as_deref()
                     .unwrap_or("подписант НЕ из вашего хранилища")
             );
             if r.trusted_label.is_none() {
-                println!(
+                say!(
                     "Отпечаток подписанта: {}",
                     openesign_core::config::fp_grouped(&r.signer_fingerprint)
                 );
+                // Подпись верна криптографически, но подписант не из вашего
+                // хранилища: код 2 — «проверка не пройдена» по смыслу доверия.
+                json_out(serde_json::json!({
+                    "ok": true,
+                    "trusted": false,
+                    "signer_fingerprint": r.signer_fingerprint,
+                    "input": input.display().to_string(),
+                    "sig": sig.display().to_string(),
+                }));
                 return Err(2);
             }
+            json_out(serde_json::json!({
+                "ok": true,
+                "trusted": true,
+                "signer": r.trusted_label,
+                "input": input.display().to_string(),
+                "sig": sig.display().to_string(),
+            }));
             Ok(0)
         }
         Ok(_) => {
-            println!("ПРОВЕРКА НЕ ПРОЙДЕНА: подпись не соответствует файлу.");
+            say!("ПРОВЕРКА НЕ ПРОЙДЕНА: подпись не соответствует файлу.");
+            json_out(serde_json::json!({
+                "ok": false,
+                "reason": "данные не соответствуют подписи",
+                "input": input.display().to_string(),
+                "sig": sig.display().to_string(),
+            }));
             Err(2)
         }
         Err(e) => {
-            println!("ПРОВЕРКА НЕ ПРОЙДЕНА: {e}");
+            say!("ПРОВЕРКА НЕ ПРОЙДЕНА: {e}");
+            json_out(serde_json::json!({
+                "ok": false,
+                "reason": e.to_string(),
+                "input": input.display().to_string(),
+                "sig": sig.display().to_string(),
+            }));
             Err(2)
         }
     }
@@ -1440,7 +1609,7 @@ fn cmd_journal(csv: Option<&Path>) -> Result<u8, u8> {
         1u8
     })?;
     let (intact, count) = audit.verify_chain().map_err(|_| 1u8)?;
-    println!(
+    say!(
         "Цепочка журнала: {} (записей: {count})",
         if intact {
             "ЦЕЛОСТНА"
@@ -1449,35 +1618,46 @@ fn cmd_journal(csv: Option<&Path>) -> Result<u8, u8> {
         }
     );
     for row in audit.rows(300).map_err(|_| 1u8)? {
-        println!(
+        say!(
             "#{} {} {} {} {} {}",
-            row.id, row.ts, row.action, row.actor, row.input_path, row.result
+            row.id,
+            row.ts,
+            row.action,
+            row.actor,
+            row.input_path,
+            row.result
         );
     }
     if let Some(path) = csv {
         audit.export_csv(path).map_err(|_| 1u8)?;
-        println!("CSV сохранён: {}", path.display());
+        say!("CSV сохранён: {}", path.display());
     }
+    json_out(serde_json::json!({
+        "ok": intact,
+        "entries": count,
+        "chain_intact": intact,
+        "csv": csv.map(|p| p.display().to_string()),
+    }));
     Ok(0)
 }
 
 fn cmd_cert_info(cfg: &Config) -> Result<u8, u8> {
     match openesign_core::trust::own_cert_info(cfg) {
         Some(info) => {
-            println!("Владелец     : {}", info.common_name);
-            println!("Организация  : {}", info.organization);
-            println!("Серийный номер: {}", info.serial_hex);
-            println!("Действителен : {} — {}", info.not_before, info.not_after);
-            println!("Отпечаток SHA-256:\n  {}", info.fingerprint_grouped);
+            say!("Владелец     : {}", info.common_name);
+            say!("Организация  : {}", info.organization);
+            say!("Серийный номер: {}", info.serial_hex);
+            say!("Действителен : {} — {}", info.not_before, info.not_after);
+            say!("Отпечаток SHA-256:\n  {}", info.fingerprint_grouped);
             match info.days_left {
-                Some(d) if d <= 30 => println!("⚠ Сертификат истекает через {d} дн.!"),
-                Some(d) => println!("Сертификат действует ещё {d} дн."),
-                None => println!("Срок действия неизвестен"),
+                Some(d) if d <= 30 => say!("⚠ Сертификат истекает через {d} дн.!"),
+                Some(d) => say!("Сертификат действует ещё {d} дн."),
+                None => say!("Срок действия неизвестен"),
             }
             Ok(0)
         }
         None => {
-            println!("Сертификат не создан — выполните: openesign generate");
+            say!("Сертификат не создан — выполните: openesign generate");
             Err(1)
         }
     }
@@ -1515,33 +1695,33 @@ fn cmd_token_info(module: &Path, slot: Option<u64>, login: bool, json: bool) -> 
         println!("{s}");
         return Ok(0);
     }
-    println!("PKCS#11: {}\n", inv.module.display());
+    say!("PKCS#11: {}\n", inv.module.display());
     if inv.slots.is_empty() {
-        println!("Слоты со вставленным токеном не найдены.");
+        say!("Слоты со вставленным токеном не найдены.");
         return Ok(0);
     }
     for s in &inv.slots {
-        println!(
+        say!(
             "Слот {}: {} {} (серийник {})",
             s.slot_id,
             s.label.trim(),
             s.model.trim(),
             s.serial.trim()
         );
-        println!("  ГОСТ 2012      : {}", s.gost.summary);
+        say!("  ГОСТ 2012      : {}", s.gost.summary);
         if !s.initialized {
-            println!("  токен не инициализирован");
+            say!("  токен не инициализирован");
             continue;
         }
         if s.certs.is_empty() {
-            println!("  сертификаты: нет");
+            say!("  сертификаты: нет");
         } else {
-            println!("  сертификаты:");
+            say!("  сертификаты:");
             for c in &s.certs {
-                println!("   - {} | метка ‘{}’", c.subject, c.label);
-                println!("     издатель: {}", c.issuer);
-                println!("     действует до: {}", c.not_after);
-                println!(
+                say!("   - {} | метка ‘{}’", c.subject, c.label);
+                say!("     издатель: {}", c.issuer);
+                say!("     действует до: {}", c.not_after);
+                say!(
                     "     отпечаток SHA-256: {}",
                     openesign_core::config::fp_grouped(&c.fingerprint_sha256)
                 );
@@ -1549,17 +1729,17 @@ fn cmd_token_info(module: &Path, slot: Option<u64>, login: bool, json: bool) -> 
         }
         if login {
             if s.private_key_labels.is_empty() {
-                println!("  закрытые ключи: не найдены");
+                say!("  закрытые ключи: не найдены");
             } else {
-                println!("  закрытые ключи:");
+                say!("  закрытые ключи:");
                 for l in &s.private_key_labels {
-                    println!("   - {l}");
+                    say!("   - {l}");
                 }
             }
         } else {
-            println!("  (с --login покажу метки закрытых ключей)");
+            say!("  (с --login покажу метки закрытых ключей)");
         }
-        println!();
+        say!();
     }
     Ok(0)
 }

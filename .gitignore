@@ -20,3 +20,15 @@ Thumbs.db
 # Python-кэш от интероп-скриптов
 __pycache__/
 *.pyc
+
+# демо-стенд: локальные ключи, kubeconfig, состояние Terraform
+/dev-keys/
+*.pfx
+!crates/**/tests/**/*.pfx
+infra/terraform/kubeconfig.yaml
+infra/terraform/.terraform/
+infra/terraform/*.tfstate
+infra/terraform/*.tfstate.*
+infra/terraform/terraform.tfvars
+infra/terraform/.terraform.lock.hcl
+*.tfplan

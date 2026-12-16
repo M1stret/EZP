@@ -152,7 +152,15 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         run: |
-          $files = @('out\OpenESign-portable-windows-x64.zip')
+          # Хэш самого архива — по нему проверяют скачанное; хэши .exe —
+          # чтобы проверить содержимое и после распаковки (архив не единственный
+          # путь: exe можно скопировать отдельно).
+          $files = @(
+            'out\OpenESign-portable-windows-x64.zip',
+            'out\OpenESign-portable-windows-x64\OPENESIGN.exe',
+            'out\OpenESign-portable-windows-x64\OPENESIGN-cli.exe',
+            'out\openesign-cli-windows-x64\openesign.exe'
+          )
           $lines = foreach ($f in $files) {
             '{0}  {1}' -f (Get-FileHash $f -Algorithm SHA256).Hash.ToLower(), (Split-Path $f -Leaf)
           }

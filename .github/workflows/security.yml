@@ -45,8 +45,20 @@ jobs:
         with:
           components: miri, rust-src
       - uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
-      - name: "Miri: примитивы ГОСТ (256 и 512)"
-        run: cargo miri test -p openesign-gost --lib -- --test-threads=1
+      # Что Miri здесь реально может — и чего не может (честно):
+      #
+      # * интерпретация делает эллиптику непрактичной: одно скалярное умножение
+      #   — сотни тысяч инструкций; локальный прогон тестов с подписью не
+      #   уложился в 15 минут, проверка простоты p — в 10;
+      # * `unsafe` в проекте есть только в моке PKCS#11 (`gost-token-mock`,
+      #   таблица функций Cryptoki), а внешний C-код Miri не исполняет;
+      # * поэтому прогон ограничен быстрыми путями: Стрибог и сборка тестов
+      #   под Miri. Это проверка «нет UB в чистом коде и всё собирается», а не
+      #   полный анализ. То же записано в SECURITY.md §4.5.
+      - name: "Miri: сборка тестов + Стрибог"
+        run: |
+          cargo miri test -p openesign-gost --lib --no-run
+          cargo miri test -p openesign-gost --lib -- tests::streebog --test-threads=1
         env:
           MIRIFLAGS: -Zmiri-disable-isolation
 

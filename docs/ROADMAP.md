@@ -28,9 +28,22 @@
 * **CRL/OCSP.** Проверка отзыва сертификата при проверке подписи.
 * **Constant-time скалярное умножение.** `num-bigint` не constant-time; нужен
   либо отдельный CT-бэкенд, либо явная рекомендация «секретные операции — на
-  носителе».
+  носителе». Первый шаг — измерение (`dudect`), а не переписывание вслепую
+  ([issue #8](https://github.com/M1stret/OpenESign/issues/8)).
 * **Сертифицированный носитель — приоритет пользователя**, а не кода: ГОСТ на
   живом Рутокене до сих пор не проверялся.
+
+### Открытые задачи в трекере
+
+Всё ниже заведено как issue, чтобы планы не жили только в этом файле:
+[#1](https://github.com/M1stret/OpenESign/issues/1) ГОСТ-512 в PDF ·
+[#2](https://github.com/M1stret/OpenESign/issues/2) ГОСТ на реальном носителе ·
+[#3](https://github.com/M1stret/OpenESign/issues/3) подпись Windows-сборок ·
+[#4](https://github.com/M1stret/OpenESign/issues/4) GPL-крейт `pdf_signer` ·
+[#5](https://github.com/M1stret/OpenESign/issues/5) кроссплатформенный GUI ·
+[#6](https://github.com/M1stret/OpenESign/issues/6) TSA/LTV ·
+[#7](https://github.com/M1stret/OpenESign/issues/7) CRL/OCSP ·
+[#8](https://github.com/M1stret/OpenESign/issues/8) dudect и CT-умножение.
 
 ### 2. Целостность и поставка
 

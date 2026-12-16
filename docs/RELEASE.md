@@ -38,6 +38,9 @@ SmartScreen. Это осознанное ограничение (нет серт
 `OPENESIGN.exe` и `OPENESIGN-cli.exe`, если в настройках репозитория заданы
 секреты `WINDOWS_CSC_PFX_BASE64` и `WINDOWS_CSC_PASSWORD`.
 
+Практические шаги для пользователя (что будет видеть Windows, как набирается
+репутация) — в [`SMARTSCREEN.md`](SMARTSCREEN.md).
+
 Варианты получить подпись:
 
 | Вариант | Стоимость | Что нужно |

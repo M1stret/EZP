@@ -62,15 +62,9 @@ jobs:
       - name: Тесты сервиса (smoke)
         run: cargo test -p openesign-api
 
-      # rustsec/audit-check требует checks: write и лезет в Checks API; нам
-      # достаточно кода возврата, поэтому ставим cargo-audit и запускаем сами.
-      - name: cargo-audit (RUSTSEC)
-        uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-audit@0.21.2
-
-      - name: Аудит зависимостей
-        run: cargo audit
+      # Аудит уязвимостей отдельным шагом не дублируем: `cargo deny check advisories`
+      # уже идёт в workflow «Безопасность» на тот же коммит, а cargo-audit ломается
+      # на новых форматах advisory-db (RUSTSEC-2026-0009) при закреплённой версии.
 
   docker:
     name: Образ и сканирование

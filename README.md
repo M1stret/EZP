@@ -95,7 +95,8 @@ infra/terraform/   Yandex Cloud: сеть, подсеть, security group, ВМ 
 | Оркестрация | Helm 3-чарт: пробы, ресурсы, securityContext, ServiceMonitor | `deploy/helm/openesign/` |
 | Локальный кластер | kind + `make kind-up` / `make helm-install` | `deploy/kind/cluster.yaml`, `Makefile` |
 | Инфраструктура как код | Terraform: VPC, subnet, SG, ВМ с k3s через cloud-init | `infra/terraform/` |
-| CI/CD | GitHub Actions: fmt, clippy, тесты, cargo-audit, buildx → ghcr.io, helm lint/template, terraform fmt/validate | `.github/workflows/ci.yml` |
+| CI/CD | GitHub Actions: fmt, clippy, тесты, buildx → ghcr.io, helm lint/template, terraform fmt/validate | `.github/workflows/ci.yml` |
+| Аудит зависимостей | cargo-deny (advisories, bans, licenses, sources) | `.github/workflows/security.yml` |
 | Безопасность образа | Trivy, падение на HIGH/CRITICAL | `.github/workflows/ci.yml` |
 | Управление секретами | Vault KV v2, ESO, Vault Agent Injector; в git секретов нет | `docs/secrets.md` |
 | Наблюдаемость | Prometheus-метрики + JSON-логи, ServiceMonitor, дашборд, алерты | `docs/monitoring.md` |

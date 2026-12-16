@@ -10,7 +10,7 @@ openesign-core = { path = "../openesign-core" }
 thiserror.workspace = true
 serde.workspace = true
 pdf_signer = { version = "0.3.3", path = "../../third_party/pdf_signer", features = ["https"] }
-lopdf = "0.36"
+lopdf = "0.48"
 qrcode = { version = "0.14", default-features = false }
 ab_glyph = "0.2"
 png = "0.18"

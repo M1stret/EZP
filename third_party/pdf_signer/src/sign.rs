@@ -606,10 +606,10 @@ fn build_widget(opts: &SignOptions, sig_id: ObjectId, ap_ref: Option<ObjectId>) 
 
 fn rect_array(x1: f64, y1: f64, x2: f64, y2: f64) -> Object {
     Object::Array(vec![
-        Object::Real(x1 as f32),
-        Object::Real(y1 as f32),
-        Object::Real(x2 as f32),
-        Object::Real(y2 as f32),
+        Object::Real(x1 as f64),
+        Object::Real(y1 as f64),
+        Object::Real(x2 as f64),
+        Object::Real(y2 as f64),
     ])
 }
 

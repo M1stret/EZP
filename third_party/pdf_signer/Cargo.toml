@@ -102,7 +102,7 @@ package = "openesign-gost"
 path = "../../crates/openesign-gost"
 
 [dependencies.lopdf]
-version = "0.36"
+version = "0.48"
 
 [dependencies.p12-keystore]
 version = "0.1.5"

@@ -384,7 +384,7 @@ fn write_string(out: &mut Vec<u8>, s: &[u8], fmt: StringFormat) {
 /// Format a real without scientific notation (PDF forbids it). Non-finite
 /// values are rejected upstream (`sign.rs` validates appearance geometry);
 /// here they degrade to `0` rather than emitting an invalid token.
-fn fmt_real(r: f32) -> String {
+fn fmt_real(r: f64) -> String {
     if !r.is_finite() {
         return "0".to_string();
     }

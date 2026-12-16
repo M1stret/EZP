@@ -140,3 +140,20 @@ path-dependency из `crates/esign-pdf`; номер версии в `Cargo.toml`
   Со стороны вызывающего кода это `esign_pdf::sign_one_gost` (см.
   `crates/esign-pdf/src/sign.rs`, `GostExternal`), а ключ даёт
   `esign_core::gost::GostSigner`.
+
+## Зависимости: `lopdf` 0.36 → 0.48 (безопасность)
+
+Причина: RUSTSEC-2026-0187 — в `lopdf` ≤ 0.41 разбор вложенных массивов/словарей
+рекурсивен без ограничения, и подсунутый PDF (~21 КБ) валит процесс
+(`SIGABRT`, не ловится `catch_unwind`). Для программы, которая открывает чужие
+PDF, это реальный вектор отказа в обслуживании, поэтому версия поднята до 0.48
+(исправлено с 0.42).
+
+Изменения из-за нового API `lopdf` (в `lopdf` 0.4x `Object::Real` стал `f64`):
+
+* `src/appearance.rs` — `Object::Real(v as f64)`;
+* `src/sign.rs` — координаты штампа `Object::Real(… as f64)`;
+* `src/incremental.rs` — `fn fmt_real(r: f64)`.
+
+Проверено после правки: `openesign sign` + `openesign verify` для RSA и ГОСТ
+2012-256 на `tests/interop/demo.pdf` (уровень PAdES B-B, итог «OK»).

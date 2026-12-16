@@ -20,7 +20,7 @@ fn name(s: &[u8]) -> Object {
 }
 
 fn real(v: f64) -> Object {
-    Object::Real(v as f32)
+    Object::Real(v as f64)
 }
 
 /// Build every object the appearance needs (font, optional image + soft mask,

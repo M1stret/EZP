@@ -25,6 +25,17 @@
   `dtolnay/rust-toolchain`, где имя ref выбирает toolchain).
 * **CLI для автоматизации.** Глобальные `--json` (один объект в stdout, текст в
   stderr) и `--verbose`; коды возврата описаны и стабильны — `docs/CLI.md`.
+* **Уязвимости зависимостей закрыты, а не замазаны.** `cargo-deny` нашёл
+  пять реальных проблем в дереве: `lopdf` ≤ 0.41 (переполнение стека на
+  вложенных объектах PDF — RUSTSEC-2026-0187), `time` (RUSTSEC-2026-0009),
+  `libsqlite3-sys`/C SQLite (RUSTSEC-2026-0459), тайминги в `crypto-bigint`
+  и Marvin-атака на `rsa`. `lopdf` поднят до 0.48 (в ключевом `openesign-pdf` и
+  в вендоренном `pdf_signer` — правки под новый API описаны в `PATCHES.md`),
+  `time` — до 0.3.55, `rusqlite` — до 0.44, `serde`/`owned_ttf_parser`
+  переустановлены с не-янкнутых версий. Для трёх уязвимостей без исправления
+  (`rsa`, `crypto-bigint`, `curve25519-dalek`) и для «unmaintained» `chrono` в
+  `deny.toml` стоят **осознанные** исключения с причиной и датой пересмотра.
+  Итог: `cargo deny check` — advisories/bans/licenses/sources все `ok`.
 * **Участие.** `CONTRIBUTING.md`, шаблоны issue/PR (в шаблоне ошибки — прямое
   требование не прикладывать реальные ключи и подписи), `docs/RELEASE.md`
   (подпись Windows, SHA-256, воспроизводимость), `docs/ROADMAP.md`,

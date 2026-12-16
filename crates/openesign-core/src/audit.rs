@@ -444,7 +444,8 @@ mod tests {
 
     #[test]
     fn clear_wipes_rows_and_chain() {
-        let dir = std::env::temp_dir().join(format!("ezp_audit_clear_{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("openesign_audit_clear_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::env::set_var("OPENESIGN_DATA_DIR", &dir);
         let db = dir.join("audit.db");

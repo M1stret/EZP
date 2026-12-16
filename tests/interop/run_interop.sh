@@ -23,13 +23,14 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 SIGN="${1:-$ROOT/target/debug/openesign}"
-PYAPP_SRC="${2:-/home/user/EZP/esign}"
+# Исходники прежней Python-версии нужны только для раздела B.
+PYAPP_SRC="${2:-${OPENESIGN_PYAPP:-}}"
 # Windows Git Bash: setup-python даёт `python`, `python3` может отсутствовать
 if command -v python3 >/dev/null 2>&1; then PYTHON=python3; else PYTHON=python; fi
 PY="$PYTHON $HERE/interop.py"
 PW='Interop-Test-2026!'
 
-WORK="$(mktemp -d -t ezp-interop-XXXXXX)"
+WORK="$(mktemp -d -t openesign-interop-XXXXXX)"
 trap 'echo "каталог: $WORK"' EXIT
 
 export PYTHONUTF8=1  # Windows: stdout — UTF-8, иначе Cyrillic в print() падает с cp1252 UnicodeEncodeError
@@ -200,6 +201,14 @@ cp "$HERE/demo.pdf" "$WORK/doc.pdf"
 $PY verify-sig "$WORK/doc.pdf" "$WORK/doc.pdf.sig" "$OPENESIGN_DATA_DIR" || fail "A4 python verify rust sig"
 
 # ---------------------------------------------------------------- B. Python → Rust
+# Раздел B проверяет совместимость с прежней Python-версией программы (PKCS#12,
+# pyHanko). Нужен только при наличии её исходников: в CI Linux, где проверяется
+# ГОСТ, их нет — раздел пропускается без ошибки.
+if [ -z "${PYAPP_SRC:-}" ] || [ ! -d "${PYAPP_SRC:-}" ]; then
+  echo "раздел B пропущен: эталонное Python-приложение не задано (OPENESIGN_PYAPP)"
+  RUSTDATA_PY="${OPENESIGN_DATA_DIR:-}"
+else
+
 step "B1. Python: generate_cert.py (тот же формат PKCS#12, что у пользователей)"
 cp -r "$PYAPP_SRC" "$WORK/pyapp"
 rm -rf "$WORK/pyapp/cert" "$WORK/pyapp/cert_archive_"* "$WORK/pyapp/audit.db"
@@ -239,6 +248,8 @@ if [ "$RC" -eq 0 ] && [ -f "$WORK/pyapp_signed.pdf" ]; then
   export OPENESIGN_DATA_DIR="$RUSTDATA_PY"
 else
   echo "  (sign_pdf.py пропущен: не хватает его зависимостей — PyMuPDF и т. п.; необязательный шаг)"
+fi
+
 fi
 
 # ---------------------------------------------------------------- D. Иностранные подписи

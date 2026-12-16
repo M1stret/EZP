@@ -293,10 +293,6 @@ pub fn alg_streebog256() -> AlgorithmIdentifierOwned {
 
 /// `AlgorithmIdentifier` открытого ключа ГОСТ 2012-256 с параметрами
 /// `SEQUENCE{ paramSetA }` (RFC 9215 §4.2).
-pub fn alg_gost_pubkey() -> AlgorithmIdentifierOwned {
-    GostAlg::A256.alg_pubkey()
-}
-
 /// Проверка, что `AlgorithmIdentifier` — наш профиль ключа (OID + `paramSetA`).
 fn check_pubkey_alg(profile: GostAlg, alg: &AlgorithmIdentifierOwned) -> Result<()> {
     if alg.oid != profile.key_oid() {
@@ -558,14 +554,6 @@ impl SelfSignedParams {
 ///
 /// Подпись: `BE(s)‖BE(r)` в BIT STRING (RFC 9215 §2), `signatureAlgorithm`
 /// без параметров.
-pub fn self_signed_cert(
-    sk: &SecretKey,
-    pk: &PublicKey,
-    params: &SelfSignedParams,
-) -> Result<Vec<u8>> {
-    self_signed_cert_for(sk, pk, params, GostAlg::A256)
-}
-
 /// То же для выбранного профиля (256 или 512 бит).
 ///
 /// Профиль задаёт OID ключа/подписи/параметров и хэш: Стрибог-256 или
@@ -1495,7 +1483,7 @@ mod tests {
     #[test]
     fn saved_identity_roundtrip_includes_trust_anchor() {
         let id = identity("ООО Ромашка, УНЭП");
-        let dir = std::env::temp_dir().join(format!("ezp-gost-files-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("openesign-gost-files-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
 
         let (key_path, cert_path) = save_identity(&dir, &id).expect("файлы идентичности");
@@ -1581,7 +1569,7 @@ mod tests {
     #[test]
     fn encrypted_key_on_disk() {
         let id = identity("Тест файла ключа");
-        let dir = std::env::temp_dir().join(format!("ezp-gost-enc-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("openesign-gost-enc-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
 
         let (key_path, _) =

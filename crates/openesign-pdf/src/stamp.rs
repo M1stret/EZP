@@ -1187,7 +1187,7 @@ mod tests {
                 img[i + 3] = 255;
             }
         }
-        let path = std::env::temp_dir().join("ezp_logo_test.png");
+        let path = std::env::temp_dir().join("openesign_logo_test.png");
         {
             let mut enc = png::Encoder::new(std::fs::File::create(&path).unwrap(), 4, 4);
             enc.set_color(png::ColorType::Rgba);

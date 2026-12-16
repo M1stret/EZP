@@ -1,7 +1,7 @@
 # pdf_signer (vendored) — изменения относительно upstream 0.3.3
 
 Этот каталог — изменённая копия [pdf_signer](https://crates.io/crates/pdf_signer) 0.3.3
-(MIT/Apache-2.0; файл `LICENSE` сохранён). Код подключён как path-dependency из
+(файл `LICENSE` upstream сохранён без изменений). Код подключён как path-dependency из
 `crates/esign-pdf`. Отличия от оригинала — в двух файлах (`src/crypto.rs`,
 `src/trust.rs`), плюс отдельный раздел про ГОСТ:
 
@@ -114,7 +114,7 @@ path-dependency из `crates/esign-pdf`; номер версии в `Cargo.toml`
   * константы OID: `OID_GOST_PUBKEY_256` (1.2.643.7.1.1.1.1),
     `OID_GOST_SIGN_256` (1.2.643.7.1.1.3.2), `OID_STREEBOG_256` (1.2.643.7.1.1.2.2);
   * `digest_data`: ветка Стрибог-256 (байты — в обычном порядке октетов,
-    не в печатном порядке RFC 6986, см. `docs/ZADACHA1_GOST.md` §3.1);
+    не в печатном порядке RFC 6986, см. `sign.rs` в `openesign-gost`);
   * `verify_signed_attrs`: ветка ГОСТ — OID подписи и хэша обязаны
     согласовываться (`1.2.643.7.1.1.3.2` + Стрибог-256), параметры опущены;
   * `digest_data` стал `pub(crate)` — нужен тестам ГОСТ-ветки.

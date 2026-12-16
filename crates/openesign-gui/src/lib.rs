@@ -775,7 +775,7 @@ fn install_root_cert(state: State<'_, AppState>) -> Result<String, String> {
         #[cfg(not(target_os = "macos"))]
         {
             Ok(format!(
-                "Вручную:\n  sudo cp \"{}\" /usr/local/share/ca-certificates/ezp.crt\n  sudo update-ca-certificates\n\nВажно: просмотрщики PDF (LibreOffice, Okular, Acrobat) часто используют собственное хранилище — в них сертификат нужно добавить в настройках доверия подписей. Acrobat: Правка → Установки → Подписи → Удостоверения → Импорт.",
+                "Вручную:\n  sudo cp \"{}\" /usr/local/share/ca-certificates/openesign.crt\n  sudo update-ca-certificates\n\nВажно: просмотрщики PDF (LibreOffice, Okular, Acrobat) часто используют собственное хранилище — в них сертификат нужно добавить в настройках доверия подписей. Acrobat: Правка → Установки → Подписи → Удостоверения → Импорт.",
                 cert.display()
             ))
         }
@@ -1211,9 +1211,8 @@ pub fn run() {
             open_url
         ])
         // Заголовок окна берётся из tauri.conf.json и <title> страницы.
-        // Раньше здесь стоял set_title("EZP — …") — он перебивал конфиг и
-        // пережил переименование проекта, поэтому убран: одно место — один
-        // источник правды.
+        // Программная установка заголовка здесь убрана: она перебивала конфиг,
+        // и получалось два источника правды.
         .run(tauri::generate_context!())
         .expect("ошибка запуска Tauri");
 }

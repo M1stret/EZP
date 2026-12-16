@@ -21,7 +21,8 @@ static DATA_DIR_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// Изолированный каталог данных; блокировка живёт, пока живёт guard.
 fn data_dir(name: &str) -> (std::sync::MutexGuard<'static, ()>, std::path::PathBuf) {
     let guard = DATA_DIR_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let dir = std::env::temp_dir().join(format!("ezp-gost-pdf-{}-{name}", std::process::id()));
+    let dir =
+        std::env::temp_dir().join(format!("openesign-gost-pdf-{}-{name}", std::process::id()));
     std::env::set_var("OPENESIGN_DATA_DIR", &dir);
     std::fs::create_dir_all(dir.join("cert")).expect("каталог данных");
     (guard, dir)

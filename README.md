@@ -18,9 +18,9 @@ OpenESign — программа для личной электронной по
 Проект написан на Rust. Интерфейс — обычное окно на Windows (Tauri 2),
 плюс консольная утилита `openesign`.
 
-**Что нового:** начиная с v0.1.3 ГОСТ-подписи проверяются эталонной реализацией
-(OpenSSL + `gost-engine`) — то есть их принимают и CryptoPro-совместимые стеки.
-Подробности: [docs/OTCHET_ITOGO.md](docs/OTCHET_ITOGO.md).
+**Что нового:** ГОСТ-подписи проверяются эталонной реализацией (OpenSSL +
+`gost-engine`), то есть их принимают и CryptoPro-совместимые стеки. Проверка
+идёт в CI на каждый push — см. [.github/workflows/gost-interop.yml](.github/workflows/gost-interop.yml).
 
 ## Из чего состоит проект
 
@@ -132,7 +132,7 @@ OID ключа: 512-битную подпись нельзя проверить 
 поддерживается (нужен 256-битный или `sign-file`); ГОСТ-512 на токене — нет;
 живой носитель Рутокен/JaCarta не проверялся ни разу (только мок); метки
 доверенного времени (TSA), LTV и проверки CRL/OCSP нет; релизные `.exe` не
-подписаны кодом; незакрытая лицензионная деталь — см. `docs/LICENSE-NOTES.md`.
+подписаны кодом.
 Планы — `docs/ROADMAP.md`, модель угроз — `SECURITY.md`.
 
 ГОСТ-ключ — **УНЭП-класс**: программный ключ в файле `gost_key.der`, без пароля
@@ -286,17 +286,20 @@ cargo run -p openesign-gost --example interop512 -- streebog $(printf 'gost-512 
 
 ## Лицензия
 
-MIT **или** Apache-2.0 — на выбор, как принято в Rust-экосистеме:
-[LICENSE-MIT](LICENSE-MIT), [LICENSE-APACHE](LICENSE-APACHE).
+GNU General Public License, версия 3 или любая более поздняя
+(`GPL-3.0-or-later`). Полный текст лицензии — в файле [LICENSE](LICENSE), на
+русском языке; юридическую силу имеет оригинальный английский текст
+<https://www.gnu.org/licenses/gpl-3.0.txt>.
 
-Сторонний код в `third_party/pdf_signer` сохраняет свои лицензии — см.
-`third_party/pdf_signer/PATCHES.md` и заголовки файлов.
+Коротко о правах: программу можно использовать, изучать, изменять и
+распространять, в том числе за деньги; если вы распространяете изменённую
+версию, её исходники должны быть открыты на тех же условиях.
+
+Сторонний код в `third_party/pdf_signer` сохраняет свою лицензию — файл
+`third_party/pdf_signer/LICENSE` и `PATCHES.md`.
 
 ## Документация
 
-* [docs/OTCHET_ITOGO.md](docs/OTCHET_ITOGO.md) — итоговый отчёт: ГОСТ Р 34.10-2012 и интероп Rust ↔ Python (конвенции байтов, чем проверено, ограничения)
-* [docs/ZADACHA1_GOST.md](docs/ZADACHA1_GOST.md) — как сделан ГОСТ: примитивы, PKIX/CMS, ветки в `pdf_signer`, CLI
-* [docs/ZADACHA2_INTEROP.md](docs/ZADACHA2_INTEROP.md) — интероп-стенд и третий арбитр (OpenSSL + `gost-engine`): что он вскрыл и как исправлено
 * [docs/KEY_LIFECYCLE.md](docs/KEY_LIFECYCLE.md) — как создать, сменить и отозвать ключ
 * [docs/TRUST.md](docs/TRUST.md) — как добавить сертификат в доверенные
 * [docs/pkcs11.md](docs/pkcs11.md) — подпись с токена (PKCS#11)
@@ -312,7 +315,6 @@ MIT **или** Apache-2.0 — на выбор, как принято в Rust-э�
 | [`docs/CLI.md`](docs/CLI.md) | коды возврата, `--json`, `--verbose` — для скриптов и CI |
 | [`docs/RELEASE.md`](docs/RELEASE.md) | как выпускается релиз, проверка SHA-256, подпись кода Windows |
 | [`docs/ROADMAP.md`](docs/ROADMAP.md) | что дальше и почему в таком порядке |
-| [`docs/LICENSE-NOTES.md`](docs/LICENSE-NOTES.md) | лицензии зависимостей (в том числе GPL-крейт в поставке) |
 
 Проверки в CI: `fmt`/`clippy`/тесты, ГОСТ-интероп (`gostcrypto`, `gost-engine`),
 независимая проверка ГОСТ-512, `cargo-deny`, Miri, фаззинг парсеров, сборка под

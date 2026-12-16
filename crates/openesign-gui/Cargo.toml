@@ -1,8 +1,8 @@
 [package]
 name = "openesign-gui"
-version = "0.3.0"
+version = "0.3.1"
 edition = "2021"
-license = "MIT OR Apache-2.0"
+license = "GPL-3.0-or-later"
 description = "OpenESign — графический интерфейс (Tauri 2): подписание, сертификат, журнал, настройки"
 publish = false
 

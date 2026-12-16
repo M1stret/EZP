@@ -16,3 +16,7 @@ Thumbs.db
 /fuzz/target/
 /fuzz/artifacts/
 /fuzz/corpus/
+
+# Python-кэш от интероп-скриптов
+__pycache__/
+*.pyc

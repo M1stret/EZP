@@ -166,10 +166,6 @@ pub fn sign_detached_external(
 /// `openesign generate --algo gost2012-256` (`gost_key.der` + `gost_cert.der`).
 /// В отличие от RSA-пути здесь CMS со signed-атрибутами: так подпись совпадает
 /// с PDF-путём и проверяется теми же ОИДами (RFC 9215).
-pub fn sign_detached_gost(cfg: &Config, target: &Path, password: Option<&str>) -> Result<String> {
-    sign_detached_gost_for(cfg, target, password, crate::gost::GostAlg::A256)
-}
-
 /// То же для выбранного профиля ГОСТ-ключа (256 или 512 бит).
 ///
 /// Профиль влияет на хэш (Стрибог-256/512), OID подписи и длину подписи

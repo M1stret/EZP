@@ -1268,7 +1268,7 @@ pub(crate) fn digest_data(oid: ObjectIdentifier, data: &[u8]) -> Result<Vec<u8>>
         Ok(Sha512::digest(data).to_vec())
     } else if oid == OID_STREEBOG_256 {
         // ГОСТ Р 34.11-2012, 256 бит. Байты — в обычном порядке октетов
-        // (не в печатном порядке RFC 6986, см. docs/ZADACHA1_GOST.md §3.1).
+        // (не в печатном порядке RFC 6986, см. sign.rs в openesign-gost).
         Ok(gost2012::streebog256(data).to_vec())
     } else {
         Err(Error::Verification("unsupported digest algorithm".into()))

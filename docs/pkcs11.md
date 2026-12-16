@@ -1,8 +1,8 @@
 # Подпись ключом на токене (PKCS#11)
 
-EZP умеет подписывать **PDF (PAdES)** и **произвольные файлы (`.sig`)**
+OpenESign умеет подписывать **PDF (PAdES)** и **произвольные файлы (`.sig`)**
 ключом, который хранится на криптографическом токене или HSM и **никогда не
-покидает устройство**. Подписание выполняет сам токен (`C_Sign`); EZP и сторонние
+покидает устройство**. Подписание выполняет сам токен (`C_Sign`); OpenESign и сторонние
 библиотеки получают только публичный ключ и сертификат.
 
 Проверено на
@@ -16,8 +16,8 @@ EZP умеет подписывать **PDF (PAdES)** и **произвольн�
 | Алгоритм | Механизм токена | Дайджест | Примечание |
 |---|---|---|---|
 | RSA + PKCS#1 v1.5 | `CKM_SHA256_RSA_PKCS` | токен хеширует сам | сертификаты RSA |
-| ECDSA P-256 | `CKM_ECDSA` | SHA-256 (вычисляет EZP) | `R \|\| S` → DER автоматически |
-| ECDSA P-384 | `CKM_ECDSA` | SHA-384 (вычисляет EZP) | `R \|\| S` → DER автоматически |
+| ECDSA P-256 | `CKM_ECDSA` | SHA-256 (вычисляет OpenESign) | `R \|\| S` → DER автоматически |
+| ECDSA P-384 | `CKM_ECDSA` | SHA-384 (вычисляет OpenESign) | `R \|\| S` → DER автоматически |
 | ГОСТ Р 34.10-2012-256 | `CKM_GOSTR3410_WITH_GOSTR3411_2012_256` (`0xd4321008`) | Стрибог-256 (токен хэширует сам) | механизмы ТК 26, только отсоединённая CMS `.sig` |
 
 **ГОСТ на токене — как это работает.** Механизмы и типы ключей взяты из
@@ -142,7 +142,7 @@ PIN запрашивается в отдельном окне при каждо�
 * `esign token-info` показывает только отпечаток и метки — сам сертификат она не пишет
   на диск (модуль открывается только на чтение).
 
-### Шаг 2. Положить в доверие EZP
+### Шаг 2. Положить в доверие OpenESign
 
 Каталог данных (см. `esign doctor`):
 
@@ -158,7 +158,7 @@ cp token-cert.pem "$DATA_DIR/trust/corp-ca.pem"   # имя — любое, ра�
 
 ### Шаг 3. Просмотрщики на Windows (Acrobat / FineReader / браузеры)
 
-Windows-хранилища — отдельные от EZP. Чтобы «неизвестный издатель» не показывался
+Windows-хранилища — отдельные от OpenESign. Чтобы «неизвестный издатель» не показывался
 в просмотрщиках, добавьте цепочку в корневые центры Windows:
 
 ```powershell
@@ -174,7 +174,7 @@ certutil -addstore -f Root token-cert.pem
 2. При необходимости — `certutil -addstore Root` для просмотрщиков на Windows.
 3. Убедиться: `esign doctor` → «Доверенные: N», `esign verify-file <файл> <файл>.sig` → 0.
 4. Отзыв/замена сертификата — удалить `.pem` из `trust/` (или перевыпустить и заменить),
-   никаких скрытых копий у EZP нет.
+   никаких скрытых копий у OpenESign нет.
 
 ## Диагностика: `esign token-info`
 
@@ -182,18 +182,18 @@ certutil -addstore -f Root token-cert.pem
 $ esign token-info --token /var/tmp/softhsm-inst/lib/softhsm/libsofthsm2.so
 PKCS#11: /var/tmp/softhsm-inst/lib/softhsm/libsofthsm2.so
 
-Слот 1632493765: EZP-TEST SoftHSM v2 (серийник ...)
+Слот 1632493765: OPENESIGN-TEST SoftHSM v2 (серийник ...)
   сертификаты:
-   - CN=ezp-softhsm-e2e,O=EZP Test | метка ‘ezp-e2e-rsa’
-     издатель: CN=ezp-softhsm-e2e,O=EZP Test
+   - CN=openesign-softhsm-e2e,O=OpenESign Test | метка ‘openesign-e2e-rsa’
+     издатель: CN=openesign-softhsm-e2e,O=OpenESign Test
      действует до: Dec 7 10:33:00 2026 GMT
      отпечаток SHA-256: 1234 5678 …
   (с --login покажу метки закрытых ключей)
 
 $ esign token-info --token … --login     # с входом по OPENESIGN_TOKEN_PIN
   закрытые ключи:
-   - ezp-e2e-rsa (RSA)
-   - ezp-e2e-ec (EC)
+   - openesign-e2e-rsa (RSA)
+   - openesign-e2e-ec (EC)
 ```
 
 `--json` отдаёт то же самое машиночитаемо (для скриптов поддержки).
@@ -219,7 +219,7 @@ log.level = ERROR
 EOF
 export SOFTHSM2_CONF=/var/tmp/softhsm2.conf
 /var/tmp/softhsm-inst/bin/softhsm2-util --module /var/tmp/softhsm-inst/lib/softhsm/libsofthsm2.so \
-    --init-token --free --label ezp-test --so-pin 12345678 --pin 87654321
+    --init-token --free --label openesign-test --so-pin 12345678 --pin 87654321
 ```
 
 Ключи и самоподписанный сертификат сгенерирует интеграционный тест
@@ -234,7 +234,7 @@ cargo test -p openesign-core --test pkcs11_softhsm -- --nocapture
 
 Без `ESIGN_TEST_PKCS11_MODULE` тест пропускается (так он ведёт себя на CI).
 НИКОГДА не указывайте тест на боевой токен: ключевые пары и сертификаты
-`ezp-e2e-*` будут созданы без спроса.
+`openesign-e2e-*` будут созданы без спроса.
 
 ## Быстрая проверка окружения: `esign doctor`
 

@@ -97,7 +97,7 @@ version = "1"
 
 [dependencies.gost2012]
 # Ключ зависимости оставлен `gost2012`, чтобы не править vendored-код: пакет
-# называется openesign-gost (переименование проекта EZP → OpenESign).
+# называется openesign-gost (проект переименован).
 package = "openesign-gost"
 path = "../../crates/openesign-gost"
 

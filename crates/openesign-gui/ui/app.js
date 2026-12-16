@@ -228,11 +228,11 @@ async function checkUpdates() {
   try {
     const info = await invoke('update_check');
     if (!info || !info.update_available) return;
-    if (sessionStorage.getItem('ezp_update_dismissed') === info.latest) return;
+    if (sessionStorage.getItem('openesign_update_dismissed') === info.latest) return;
     $('updateText').textContent = `Доступна новая версия OpenESign ${info.latest} (у вас ${info.current})`;
     $('updateOpenBtn').onclick = () => invoke('open_url', { url: info.url });
     $('updateDismissBtn').onclick = () => {
-      sessionStorage.setItem('ezp_update_dismissed', info.latest);
+      sessionStorage.setItem('openesign_update_dismissed', info.latest);
       $('updateBanner').classList.add('hidden');
     };
     $('updateBanner').classList.remove('hidden');
@@ -913,7 +913,7 @@ function setupSettings() {
     }
   };
   $('btnExportCert').onclick = async () => {
-    const p = await pickSave('ezp-certificate.pem', [{ name: 'Сертификат (PEM)', extensions: ['pem', 'crt', 'cer'] }], 'Экспортировать публичный сертификат');
+    const p = await pickSave('openesign-certificate.pem', [{ name: 'Сертификат (PEM)', extensions: ['pem', 'crt', 'cer'] }], 'Экспортировать публичный сертификат');
     if (!p) return;
     try { await invoke('export_cert', { dest: p }); toast('Сертификат сохранён: ' + baseName(p)); } catch (e) { toast(String(e.message || e), 'err'); }
   };

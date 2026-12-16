@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Интероперабельность Python ↔ Rust: подписывает и проверяет тем же стеком,
-что и исходная Python-версия проекта (тогда он назывался EZP; pyHanko + cryptography).
+что и прежняя Python-версия программы (pyHanko + cryptography).
 
     python3 interop.py verify-pdf  <pdf> <data_dir>
     python3 interop.py verify-sig  <file> <file.sig> <data_dir>
@@ -325,7 +325,8 @@ def _gost_cms_checks(cms_der: bytes, content: bytes, data_dir: Path) -> bool:
     # int.from_bytes(..., 'big')), а RFC 7091 §5.3/§6.1 и gost-engine
     # (`BN_lebin2bn`) — как little-endian. Мы теперь следуем эталону, поэтому
     # для gostcrypto октеты дайджеста переворачиваются (см. §10 в
-    # docs/ZADACHA2_INTEROP.md: это расхождение gostcrypto, а не наше).
+    # Конвенция gostcrypto отличается от нашей (см. check_gost512.py), это
+    # расхождение реализации, а не наше).
     digest_for_gostcrypto = digest_attrs[::-1]
     try:
         verified = new(MODE_256, curve).verify(pub, bytearray(digest_for_gostcrypto),

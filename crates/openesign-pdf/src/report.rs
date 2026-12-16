@@ -317,7 +317,7 @@ mod tests {
 
     #[test]
     fn writes_pdf_with_cyrillic() {
-        let out = std::env::temp_dir().join("ezp_report_test.pdf");
+        let out = std::env::temp_dir().join("openesign_report_test.pdf");
         let lines = vec![
             "ИТОГ: ПОДПИСЬ ВЕРНА".to_string(),
             "Подпись #1: CN=Тестов Тест Тестович".to_string(),

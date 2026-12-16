@@ -22,8 +22,8 @@ exclude = ["crates/openesign-gui", "third_party/pdf_signer", "fuzz"]
 
 [workspace.package]
 edition = "2021"
-version = "0.3.0"
-license = "MIT OR Apache-2.0"
+version = "0.3.1"
+license = "GPL-3.0-or-later"
 
 [workspace.dependencies]
 serde = { version = "1.0", features = ["derive"] }

@@ -2,37 +2,34 @@
 # Сборка демо-сервиса ГОСТ-подписи: builder на rust:1.82-bookworm,
 # runtime на debian:bookworm-slim с ca-certificates.
 #
-# Контекст сборки — корень репозитория (нужны workspace-манифесты и крейты):
+# Контекст сборки — корень репозитория (нужны workspace-манифесты, крейты и
+# vendored pdf_signer):
 #   docker build -t openesign-api:local .
 #
-# Сервис работает от непривилегированного пользователя 65532 (distroless-style UID),
-# слушает 0.0.0.0:8080, каталог данных создаёт во временном каталоге.
+# Сервис работает от непривилегированного пользователя 65532 и слушает 0.0.0.0:8080.
 
 FROM rust:1.82-bookworm AS builder
 
 WORKDIR /src
 
-# Сначала только манифесты: слой с зависимостями кэшируется и не
-# пересобирается при правках исходников.
+# Зависимости сборки: pkg-config и libssl-dev нужны openssl-sys (их тянет
+# pdf_signer), libsqlite3-dev — rusqlite из openesign-core (системная SQLite,
+# не bundled), cmake/clang — сборочные зависимости aws-lc-sys.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        pkg-config \
+        libssl-dev \
+        libsqlite3-dev \
+        cmake \
+        clang \
+    && rm -rf /var/lib/apt/lists/*
+
 COPY Cargo.toml Cargo.lock ./
-COPY crates/openesign-gost/Cargo.toml crates/openesign-gost/Cargo.toml
-COPY crates/openesign-core/Cargo.toml crates/openesign-core/Cargo.toml
-COPY crates/openesign-pdf/Cargo.toml crates/openesign-pdf/Cargo.toml
-COPY crates/openesign-cli/Cargo.toml crates/openesign-cli/Cargo.toml
-COPY crates/openesign-api/Cargo.toml crates/openesign-api/Cargo.toml
-
-# Пустые заглушки, чтобы `cargo fetch`/`cargo build` увидели структуру workspace.
-RUN for c in openesign-gost openesign-core openesign-pdf openesign-cli openesign-api; do \
-        mkdir -p "crates/$c/src" && : > "crates/$c/src/lib.rs"; \
-    done \
-    && : > crates/openesign-cli/src/main.rs \
-    && : > crates/openesign-api/src/main.rs \
-    && cargo fetch --locked
-
-COPY crates ./crates
 COPY third_party ./third_party
+COPY crates ./crates
 
-# Пересборка с настоящими исходниками.
+# Один слой на сборку: сборочный кэш зависимостей всё равно живёт в cargo-регистре,
+# а лишние COPY-хаки с заглушками ломаются при изменении состава workspace.
 RUN cargo build --release --locked --package openesign-api \
     && strip target/release/openesign-api
 
@@ -43,9 +40,8 @@ LABEL org.opencontainers.image.title="openesign-api" \
       org.opencontainers.image.licenses="GPL-3.0-or-later" \
       org.opencontainers.image.source="https://github.com/M1stret/OpenESign"
 
-# ca-certificates — для HTTPS-запросов (TSA, Vault по TLS);
-# libssl3 — динамическая зависимость части крипто-зависимостей;
-# libsqlite3-0 — БД доверенных сертификатов из openesign-core.
+# ca-certificates — для HTTPS (TSA, Vault по TLS); libssl3 — динамическая
+# зависимость крипто-части; libsqlite3-0 — журнал доверенных сертификатов.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         ca-certificates \
@@ -57,8 +53,8 @@ RUN apt-get update \
 
 COPY --from=builder /src/target/release/openesign-api /usr/local/bin/openesign-api
 
-# Каталог для временных данных (ключ раскладывается сюда при старте).
-# В Kubernetes он монтируется как emptyDir — корневая ФС только для чтения.
+# Каталог для временных данных: ключ раскладывается сюда при старте.
+# В Kubernetes монтируется как emptyDir — корневая ФС остаётся read-only.
 ENV OPENESIGN_DATA_DIR=/tmp/openesign \
     BIND_ADDR=0.0.0.0:8080 \
     LOG_LEVEL=info

@@ -62,10 +62,15 @@ jobs:
       - name: Тесты сервиса (smoke)
         run: cargo test -p openesign-api
 
-      - name: cargo-audit
-        uses: rustsec/audit-check@v2.0.0
+      # rustsec/audit-check требует checks: write и лезет в Checks API; нам
+      # достаточно кода возврата, поэтому ставим cargo-audit и запускаем сами.
+      - name: cargo-audit (RUSTSEC)
+        uses: taiki-e/install-action@v2
         with:
-          token: ${{ secrets.GITHUB_TOKEN }}
+          tool: cargo-audit@0.21.2
+
+      - name: Аудит зависимостей
+        run: cargo audit
 
   docker:
     name: Образ и сканирование

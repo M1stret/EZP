@@ -1,0 +1,37 @@
+# Promtail собирает логи подов и отправляет их в Loki.
+#
+#   helm upgrade --install promtail grafana/promtail --namespace monitoring \
+#     -f deploy/monitoring/values-promtail.yaml
+#
+# DaemonSet: одна реплика на узел, читает /var/log/pods.
+
+config:
+  clients:
+    - url: http://loki-gateway.monitoring.svc.cluster.local/loki/api/v1/push
+  snippets:
+    # Достаём из JSON-логов сервиса уровень и имя обработчика.
+    pipelineStages:
+      - cri: {}
+      - json:
+          expressions:
+            level: level
+            target: target
+            msg: msg
+      - labels:
+          level:
+          target:
+      - output:
+          source: msg
+
+resources:
+  requests:
+    cpu: 20m
+    memory: 64Mi
+  limits:
+    cpu: 200m
+    memory: 128Mi
+
+tolerations:
+  - key: node-role.kubernetes.io/control-plane
+    operator: Exists
+    effect: NoSchedule

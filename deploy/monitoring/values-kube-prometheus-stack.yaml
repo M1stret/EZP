@@ -1,0 +1,104 @@
+# Значения для kube-prometheus-stack (Prometheus Operator + Grafana + Alertmanager).
+#
+#   helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
+#   helm upgrade --install monitoring prometheus-community/kube-prometheus-stack \
+#     --namespace monitoring --create-namespace \
+#     -f deploy/monitoring/values-kube-prometheus-stack.yaml
+#
+# Демо-настройки: без персистентности (данные живут в emptyDir), малый retention,
+# пароль Grafana — из Secret (создаётся вручную или через ESO, см. docs/monitoring.md).
+
+grafana:
+  enabled: true
+  admin:
+    existingSecret: grafana-admin
+    userKey: admin-user
+    passwordKey: admin-password
+  defaultDashboardsEnabled: true
+  sidecar:
+    dashboards:
+      enabled: true
+      label: grafana_dashboard
+      searchNamespace: ALL
+    datasources:
+      enabled: true
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: 200m
+      memory: 256Mi
+  persistence:
+    enabled: false
+  ingress:
+    enabled: false
+
+prometheus:
+  prometheusSpec:
+    # Для демо не ограничиваем выборку ServiceMonitor'ов: чарт openesign
+    # создаёт свой ServiceMonitor без дополнительных лейблов.
+    serviceMonitorSelectorNilUsesHelmValues: false
+    serviceMonitorNamespaceSelector: {}
+    podMonitorSelectorNilUsesHelmValues: false
+    retention: 6h
+    scrapeInterval: 30s
+    evaluationInterval: 30s
+    resources:
+      requests:
+        cpu: 100m
+        memory: 256Mi
+      limits:
+        cpu: 500m
+        memory: 512Mi
+    storageSpec: {}
+    # Правила, которые действительно нужны для одного сервиса.
+    additionalRuleGroups:
+      - name: openesign.rules
+        rules:
+          - alert: OpenESignDown
+            expr: up{job=~".*openesign.*"} == 0
+            for: 2m
+            labels:
+              severity: warning
+            annotations:
+              summary: "Сервис openesign-api не отвечает на /metrics"
+          - alert: OpenESignSignErrors
+            expr: rate(openesign_sign_errors_total[5m]) > 0.2
+            for: 5m
+            labels:
+              severity: warning
+            annotations:
+              summary: "Более 0.2 ошибок подписи в секунду за 5 минут"
+
+alertmanager:
+  enabled: true
+  alertmanagerSpec:
+    resources:
+      requests:
+        cpu: 20m
+        memory: 32Mi
+
+# Компоненты кластера в демо-стенде не нужны: экономим память (на kind/ВМ 2 vCPU).
+kubeApiServer:
+  enabled: true
+kubelet:
+  enabled: true
+kubeControllerManager:
+  enabled: false
+kubeScheduler:
+  enabled: false
+kubeEtcd:
+  enabled: false
+kubeProxy:
+  enabled: false
+kubeStateMetrics:
+  enabled: true
+nodeExporter:
+  enabled: true
+
+prometheus-node-exporter:
+  resources:
+    requests:
+      cpu: 20m
+      memory: 32Mi

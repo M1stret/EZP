@@ -50,7 +50,11 @@ jobs:
           -p openesign-cli -p gost-token-mock -p openesign-api -- --check
 
       - name: Clippy
-        run: cargo clippy --workspace --exclude openesign-gui --all-targets -- -D warnings
+        # Список пакетов явный: `--workspace` затянул бы gost-token-mock, у которого
+        # свои правила (мок FFI), а `--all` — vendored pdf_signer.
+        run: >
+          cargo clippy -p openesign-gost -p openesign-core -p openesign-pdf
+          -p openesign-cli -p openesign-api --all-targets --locked -- -D warnings
 
       - name: Тесты
         run: cargo test --workspace --exclude openesign-gui --jobs 2

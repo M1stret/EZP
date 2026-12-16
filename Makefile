@@ -93,5 +93,6 @@ test: ## Тесты workspace
 
 .PHONY: ci
 ci: lint ## Локальный прогон CI-проверок
-	cargo clippy --workspace --exclude openesign-gui --all-targets -- -D warnings
+	cargo clippy -p openesign-gost -p openesign-core -p openesign-pdf \
+		-p openesign-cli -p openesign-api --all-targets -- -D warnings
 	$(MAKE) test

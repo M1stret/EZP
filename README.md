@@ -7,315 +7,276 @@
  ╚═════╝  ╚═╝      ╚══════╝ ╚═╝  ╚═══╝ ╚══════╝ ╚══════╝ ╚═╝  ╚═════╝  ╚═╝  ╚═══╝
 ```
 
-# OpenESign
+# OpenESign — ГОСТ-подпись PDF как сервис
 
-Личная электронная подпись: PDF и любые файлы, ГОСТ Р 34.10-2012 и RSA/ECDSA.
+Электронная подпись документов: ГОСТ Р 34.10-2012 (256 и 512 бит) и RSA/ECDSA,
+подпись и проверка PDF, консольная утилита, окно на Windows и — главное для этого
+репозитория — **HTTP-сервис с полным DevOps-обвязом**: контейнер, Helm-чарт,
+Terraform, CI/CD, Vault, Prometheus и Grafana.
 
-OpenESign — программа для личной электронной подписи: подпись PDF-документов (в том
-числе с штампом и QR-кодом) и любых других файлов, проверка подписей, журнал
-подписей.
+Проект сделан как демонстрационный стенд: здесь показано, как криптографическая
+библиотека превращается в сервис, который собирается в CI, сканируется на
+уязвимости, деплоится в Kubernetes и наблюдаем.
 
-Проект написан на Rust. Интерфейс — обычное окно на Windows (Tauri 2),
-плюс консольная утилита `openesign`.
+---
 
-**Что нового:** ГОСТ-подписи проверяются эталонной реализацией (OpenSSL +
-`gost-engine`), то есть их принимают и CryptoPro-совместимые стеки. Проверка
-идёт в CI на каждый push — см. [.github/workflows/gost-interop.yml](.github/workflows/gost-interop.yml).
+## ⚠️ Это демо, а не продакшен
 
-## Из чего состоит проект
+Стенд сознательно упрощён. Если вы ищете готовое к эксплуатации решение —
+его здесь нет. Честный список того, чего не хватает:
+
+| Чего нет | Почему и что делать в реальности |
+|---|---|
+| TLS и аутентификации на API | сервис доверяет любому, кто дотянется до порта; в реальности — mTLS или OIDC-прокси |
+| Rate limiting и квот | один запрос может подписать 64 МиБ PDF; нужен лимит на уровне ingress или приложения |
+| Валидации сертификата в точке входа | подпись выполняется ключом из Vault/файла без проверки срока действия и цепочки |
+| КвоРума, HA-хранилища, бэкапов | Prometheus без PVC, retention 6 часов, state Terraform локальный |
+| Сертифицированного СКЗИ | ГОСТ реализован на чистом Rust для совместимости, а не для УКЭП; для юридически значимой подписи нужен сертифицированный носитель |
+| Юридической силы | документы, подписанные этим кодом, не имеют юридической силы УКЭП |
+
+Всё, что перечислено как «есть», действительно проверено — командами из этого
+README или в CI. Всё, что не проверено, помечено явно.
+
+---
+
+## Что внутри
 
 ```
 crates/
-  openesign-gost/  ГОСТ Р 34.10-2012 (256 и 512 бит) и Стрибог-256/512, чистый Rust
-  openesign-core/  ключ, сертификат, ГОСТ-профиль PKIX и CMS, конфиг, журнал (SQLite)
-  openesign-pdf/   подпись и проверка PDF, штамп с кириллицей и QR-кодом
+  openesign-gost/  ГОСТ Р 34.10-2012 (256/512), Стрибог-256/512 — чистый Rust
+  openesign-core/  ключи, сертификаты, ГОСТ-профиль PKIX и CMS, конфиг, журнал (SQLite)
+  openesign-pdf/   подпись и проверка PDF (PAdES), штамп, QR-код
   openesign-cli/   консольная утилита `openesign`
-  openesign-gui/   окно приложения (Tauri 2) — собирается отдельно
-third_party/
-  pdf_signer/   подпись/проверка PDF (vendored, с локальными патчами — PATCHES.md)
-tests/interop/  стенд интеропа Rust ↔ Python (pyHanko, gostcrypto)
-docs/           отчёты и инструкции
+  openesign-gui/   окно на Windows (Tauri 2)
+  openesign-api/   HTTP-сервис на Axum: /healthz, /metrics, /sign, /verify
+deploy/
+  helm/openesign/  Helm-чарт сервиса (Deployment, Service, SA, ServiceMonitor, Secret)
+  kind/            конфигурация локального кластера
+  prometheus/      конфиг Prometheus для docker compose
+  monitoring/      values для kube-prometheus-stack, Loki, Promtail + дашборд
+  secrets/         ExternalSecret, ClusterSecretStore, политика Vault
+infra/terraform/   Yandex Cloud: сеть, подсеть, security group, ВМ с k3s
+.github/workflows/ сборка, линт, интероп-тесты, безопасность + ci.yml (test/docker/helm/terraform)
 ```
 
-## Скачать готовую программу
+Сервис ничего не изобретает заново: он тонкий. Криптография живёт в
+`openesign-gost`/`openesign-core`/`openesign-pdf` и используется как библиотеки.
 
-Готовые сборки — в разделе Releases:
-<https://github.com/M1stret/OpenESign/releases/latest>
+## Архитектура
 
-| Файл | Что это |
-|---|---|
-| `OpenESign-portable-windows-x64.zip` | портативная версия: распакуйте куда угодно (хоть на флешку) и запустите `OPENESIGN.exe`; настройки, ключи и журнал программа хранит в подпапке `data\` рядом с собой (маркер — `portable.txt`) |
-| `checksums.txt` | SHA-256 архива — чтобы проверить, что файл скачался целым |
-
-Установка не нужна, установщика нет. Для окна приложения нужен Microsoft Edge
-WebView2 Runtime (в Windows 11 он уже есть; в Windows 10 поставьте
-WebView2 Evergreen с сайта Microsoft). Внутри архива: `OPENESIGN.exe` (окно),
-`OPENESIGN-cli.exe` (консоль), `portable.txt`, `README_PORTABLE.txt`.
-
-Проверить архив после скачивания:
-
-```powershell
-# Windows, в папке со скачанным файлом:
-(Get-FileHash OpenESign-portable-windows-x64.zip -Algorithm SHA256).Hash.ToLower()
-# сравните с checksums.txt
 ```
+                    ┌──────────────────────────────────────────────┐
+   curl / клиент ──▶│  openesign-api  (Axum, 0.0.0.0:8080)         │
+                    │  /healthz  /metrics  /sign  /verify          │
+                    │  JSON-логи (tracing)  метрики (prometheus)   │
+                    └───────┬───────────────────────┬──────────────┘
+                            │ ключ                   │ телеметрия
+                   ┌────────▼─────────┐    ┌────────▼──────────────┐
+                   │ Vault KV v2      │    │ Prometheus → Grafana  │
+                   │ (или файл .pfx)  │    │ Loki ← Promtail       │
+                   └──────────────────┘    └───────────────────────┘
+                            ▲
+                   ┌────────┴─────────┐
+                   │  openesign-gost   │  ГОСТ Р 34.10-2012, Стрибог
+                   │  openesign-core   │  PKIX, CMS, ключи
+                   │  openesign-pdf    │  PAdES, штамп, проверка
+                   └───────────────────┘
+
+  Развёртывание: Docker → Helm (kind/k3s) → Terraform (Yandex Cloud)
+  Секреты: Vault + External Secrets Operator / Agent Injector
+```
+
+## DevOps-практики, которые здесь действительно есть
+
+| Практика | Инструмент | Где смотреть |
+|---|---|---|
+| Контейнеризация | Docker, multi-stage, non-root (UID 65532), read-only rootfs | `Dockerfile`, `.dockerignore` |
+| Локальный стенд | docker compose: api + Vault + Prometheus + Grafana | `docker-compose.yml` |
+| Оркестрация | Helm 3-чарт: пробы, ресурсы, securityContext, ServiceMonitor | `deploy/helm/openesign/` |
+| Локальный кластер | kind + `make kind-up` / `make helm-install` | `deploy/kind/cluster.yaml`, `Makefile` |
+| Инфраструктура как код | Terraform: VPC, subnet, SG, ВМ с k3s через cloud-init | `infra/terraform/` |
+| CI/CD | GitHub Actions: fmt, clippy, тесты, cargo-audit, buildx → ghcr.io, helm lint/template, terraform fmt/validate | `.github/workflows/ci.yml` |
+| Безопасность образа | Trivy, падение на HIGH/CRITICAL | `.github/workflows/ci.yml` |
+| Управление секретами | Vault KV v2, ESO, Vault Agent Injector; в git секретов нет | `docs/secrets.md` |
+| Наблюдаемость | Prometheus-метрики + JSON-логи, ServiceMonitor, дашборд, алерты | `docs/monitoring.md` |
+| Конфигурация | только переменные окружения, без секретов в аргументах | `crates/openesign-api/src/config.rs` |
+| Тесты сервиса | smoke-тесты роутера через `tower::ServiceExt` | `crates/openesign-api/tests/smoke.rs` |
+| Интероп ГОСТ | проверка подписей эталонной реализацией OpenSSL + gost-engine | `.github/workflows/gost-interop.yml` |
+
+## Быстрый старт: одна команда
 
 ```bash
-# Linux / macOS / Git Bash:
-sha256sum -c checksums.txt
-```
-
-Файлы не подписаны коммерческой кодовой подписью, поэтому Windows может показать
-синее окно SmartScreen — «Подробнее → Выполнить в любом случае». Почему так и что
-делать — [docs/SMARTSCREEN.md](docs/SMARTSCREEN.md).
-
-Свежие сборки из ветки `main` лежат в разделе **Actions** (последний успешный
-запуск *Build Windows .exe* → **Artifacts**). Новый Release создаётся
-автоматически, когда публикуется тег вида `v*`.
-
-## Собрать самому
-
-Нужен [Rust](https://rustup.rs) (стабильный, 1.88+).
-
-На Windows проще всего запустить `build.bat` в корне репозитория — он соберёт
-и консольную утилиту, и окно:
-
-```powershell
 git clone https://github.com/M1stret/OpenESign.git
 cd OpenESign
-.\build.bat
+
+# Ключ подписи для демо: самоподписанный сертификат создаётся локально.
+mkdir -p dev-keys
+cargo run -q -p openesign-cli -- generate          # RSA/ECDSA: ~/.openesign/cert/cert.pfx
+cp ~/.openesign/cert/cert.pfx dev-keys/key.pfx
+
+docker compose up -d --build
 ```
 
-Результат будет в `dist\` (`OPENESIGN-cli.exe` и `OPENESIGN.exe`).
+Для ГОСТ-ключа: `cargo run -q -p openesign-cli -- generate --algo gost2012-256`,
+затем скопируйте `gost_key.der` и `gost_cert.der` из `~/.openesign/cert/` в
+`dev-keys/` и укажите в compose `OPENESIGN_KEY_PATH: /etc/openesign/gost_key.der`
+(сертификат должен лежать рядом — сервис ищет пару по имени файла).
 
-Если хочется по шагам:
+Проверить, что живой:
 
-```bat
-cargo build --release                 :: консольная утилита → target\release\openesign.exe
-cd crates\openesign-gui
-cargo tauri build                     :: окно → target\release\openesign-gui.exe (установщика нет)
-cargo tauri dev                       :: режим разработчика
+```bash
+curl -s localhost:8080/healthz            # ok
+curl -s localhost:8080/metrics | head    # openesign_sign_total{result="ok"} 0
 ```
 
-`cargo tauri` — это `cargo install tauri-cli --version "^2"`.
-GUI-крейт собирается отдельно: на Linux ему нужен webkit2gtk, на Windows — ничего
-сверх обычного.
+Подписать и проверить PDF:
 
-## ГОСТ Р 34.10-2012: что поддерживается
-
-| Что | Состояние |
-|---|---|
-| ГОСТ Р 34.10-2012-**256**, `paramSetA` | **есть**: ключи, сертификат (RFC 9215), CMS/PKCS#7, подпись PDF (PAdES B-B), проверка |
-| Стрибог-256 | есть (хэш и `messageDigest` в CMS) |
-| ГОСТ Р 34.10-2012-**512**, Стрибог-512 | **есть**: ключи (PKCS#8), сертификат (RFC 9215), CMS/PKCS#7, CLI `--algo gost2012-512`; подпись PDF (PAdES) для 512 пока нет |
-| Подпись ГОСТ-ключом **на токене** (PKCS#11) | **есть**: ГОСТ 2012-256 через механизм ТК 26 (токен хэширует сам); подпись перед вставкой в документ проверяется по сертификату |
-| Совместимость с CryptoPro-стеками | есть: подпись проверяется OpenSSL + `gost-engine` в CI |
-
-```text
-openesign generate --algo gost2012-256              # gost_key.der (PKCS#8) + gost_cert.der + cert.pem
-openesign generate --algo gost2012-512              # gost512_key.der + gost512_cert.der (512 бит)
-openesign sign док.pdf --algo gost2012-256          # ГОСТ-подпись PDF (только 256)
-openesign sign-file документ.docx --algo gost2012-256   # → документ.docx.sig (ГОСТ CMS)
-openesign sign-file документ.docx --algo gost2012-512   # то же 512-битным ключом
-openesign verify док_signed.pdf                     # проверка (алгоритм определяется по подписи)
-openesign verify-file документ.docx документ.docx.sig --json   # машинный результат
+```bash
+curl -s -F "file=@договор.pdf" localhost:8080/sign -o подписанный.pdf
+curl -s -F "file=@подписанный.pdf" localhost:8080/verify
+# {"valid":true,"signatures":[{"n":1,"signer":"...","intact":true,"valid":true,...}]}
 ```
 
-`--json` и `--verbose` работают с любой командой; коды возврата стабильны —
-см. [`docs/CLI.md`](docs/CLI.md).
+Адреса стенда: сервис `:8080`, Prometheus `:9090`, Grafana `:3000` (admin / admin),
+Vault `:8200` — поднимается профилем `docker compose --profile vault up -d`.
 
-512-битный ключ лежит в отдельных файлах (`gost512_key.der` / `gost512_cert.der`),
-поэтому 256-битный ключ в том же каталоге не затирается. Профиль определяется по
-OID ключа: 512-битную подпись нельзя проверить как 256-битную и наоборот.
+Без докера сервис запускается напрямую:
 
-**Известные ограничения (v0.3.0, честно):** подпись PDF 512-битным ключом не
-поддерживается (нужен 256-битный или `sign-file`); ГОСТ-512 на токене — нет;
-живой носитель Рутокен/JaCarta не проверялся ни разу (только мок); метки
-доверенного времени (TSA), LTV и проверки CRL/OCSP нет; релизные `.exe` не
-подписаны кодом.
-Планы — `docs/ROADMAP.md`, модель угроз — `SECURITY.md`.
+```bash
+OPENESIGN_KEY_PATH=dev-keys/key.pfx \
+OPENESIGN_KEY_PASSWORD=... \
+BIND_ADDR=127.0.0.1:8080 LOG_LEVEL=info \
+cargo run -p openesign-api
+```
 
-ГОСТ-ключ — **УНЭП-класс**: программный ключ в файле `gost_key.der`, без пароля
-(защищён правами доступа каталога), реализация не constant-time и не
-сертифицирована ФСБ. Для УКЭП нужен сертифицированный носитель — это осознанное
-ограничение, а не недоделка.
+## Kubernetes: kind + Helm
 
-## Как выглядит
+```bash
+make kind-up                    # локальный кластер
+make helm-install               # образ в кластер + helm upgrade --install
+kubectl -n openesign get pods
+kubectl -n openesign port-forward svc/openesign-openesign 8080:80
+curl -s localhost:8080/healthz
+make helm-uninstall
+make kind-down
+```
 
-Схематичные макеты интерфейса — **не скриншоты**: окно Tauri в этой среде не
-запустить, поэтому показана раскладка экранов, а данные вымышлены. Настоящие
-скриншоты заменят их, когда будут сняты на Windows.
+Чарт по умолчанию: 2 реплики, `runAsNonRoot`/`runAsUser: 65532`,
+`readOnlyRootFilesystem`, `allowPrivilegeEscalation: false`, пробы на `/healthz`,
+requests 100m/128Mi и limits 500m/512Mi, ServiceMonitor для Prometheus Operator.
 
-## Что умеет консольная утилита
+## Облако: Terraform
+
+```bash
+cd infra/terraform
+export YC_TOKEN=$(yc iam create-token) YC_CLOUD_ID=... YC_FOLDER_ID=...
+terraform init && terraform validate && terraform apply
+terraform output -raw public_ip
+```
+
+Подробности, remote state в Object Storage и ограничения демо —
+[infra/terraform/README.md](infra/terraform/README.md).
+
+## Наблюдаемость
+
+Метрики сервиса:
+
+| Метрика | Тип | Смысл |
+|---|---|---|
+| `openesign_sign_total{result}` | counter | запросы на подпись, `ok` / `err` |
+| `openesign_sign_errors_total` | counter | ошибки подписи |
+| `openesign_verify_total{result}` | counter | проверки, `valid` / `invalid` |
+| `openesign_request_duration_seconds{endpoint}` | histogram | длительность обработки |
+
+Логи — JSON в stdout: `timestamp`, `level`, `target`, `message`. Токены и пароли
+не логируются. Готовый дашборд: `deploy/monitoring/dashboards/openesign.json`,
+инструкция по kube-prometheus-stack и Loki — [docs/monitoring.md](docs/monitoring.md).
+
+## Секреты
+
+Ни одного секрета в репозитории. Ключ подписи приходит из Vault KV v2 (поле `key` —
+base64 от `.pfx`) либо из файла по `OPENESIGN_KEY_PATH`. В Kubernetes работают оба
+варианта: External Secrets Operator и Vault Agent Injector — [docs/secrets.md](docs/secrets.md).
+
+## Что такое ГОСТ-подпись здесь
+
+* **ГОСТ Р 34.10-2012**: 256 и 512 бит, подпись и проверка; Стрибог-256/512 как хэш.
+* **PAdES** для PDF: подпись встраивается в документ, виден штамп с QR-кодом.
+* **Отсоединённые подписи** CMS/PKCS#7 для любых файлов (`.sig`).
+* **Интероп**: ГОСТ-подписи проверяются эталонной реализацией OpenSSL + `gost-engine`
+  в CI — значит, их принимают CryptoPro-совместимые стеки.
+* **Токены PKCS#11**: ключ не покидает носитель (RSA, ECDSA, ГОСТ-2012-256).
+
+Известные ограничения, о которых лучше сказать сразу:
+
+* 512-битный ГОСТ проверен на самосовместимость и тест-векторами, но **не**
+  кросс-проверен с `gost-engine` по PKIX — это не проверено, а не «работает».
+* Подпись ГОСТ на реальном сертифицированном носителе (например, Рутокен ЭЦП 2.0)
+  вживую не проверялась: в песочнице есть только мок-модуль PKCS#11.
+* Замеров на устойчивость к атакам по времени (dudect) нет, constant-time
+  свойства не заявляются.
+* Для УКЭП нужен сертифицированный СКЗИ и носитель — здесь их нет.
+
+## Консольная утилита
 
 ```text
 openesign generate [--algo rsa|gost2012-256|gost2012-512]   создать ключ и сертификат
-openesign sign док.pdf [подпись.pdf] [--invisible] [--allow-active] [--algo auto|gost2012-256]
-openesign batch папка                            подписать все PDF в папке
-openesign batch-files папка                      подписать любые файлы (получатся .sig рядом)
-openesign sign-file документ.docx [--algo auto|gost2012-256|gost2012-512]   → документ.docx.sig
-openesign verify док.pdf [--report отчёт.pdf]     PDF- или текстовый отчёт о проверке
-openesign verify-file документ.docx документ.docx.sig
-openesign journal [--csv журнал.csv]             показать журнал / выгрузить CSV
-openesign cert-info                              сведения о сертификате
-openesign doctor [--json]                        диагностика установки
-openesign update-check [--json]                  проверить, есть ли новая версия
-openesign token-info --token <модуль> [--slot N] [--login] [--json]
+openesign sign док.pdf [подпись.pdf] [--invisible] [--allow-active]
+openesign batch папка                     подписать все PDF в папке
+openesign sign-file файл.docx [--algo ...] → файл.docx.sig
+openesign verify док.pdf [--report отчёт.pdf]
+openesign verify-file файл.docx файл.docx.sig
+openesign journal [--csv журнал.csv]
+openesign cert-info | doctor | update-check | token-info
 ```
-
-Подпись с токена (PKCS#11): ключ не покидает токен, PIN вводится отдельно:
-
-```text
-openesign sign док.pdf --token /путь/к/eTPKCS11.dll --key-label МойКлюч [--slot 0]
-```
-
-PIN берётся из переменной `OPENESIGN_TOKEN_PIN` или запрашивается интерактивно
-(в аргументы командной строки не передаётся). Поддерживаются RSA, ECDSA
-(P-256/P-384) и ГОСТ Р 34.10-2012-256 (механизмы ТК 26). Подробности:
-[docs/pkcs11.md](docs/pkcs11.md).
-
-ГОСТ-ключ на токене: `openesign sign-file документ.docx --algo gost2012-256 \
---token /путь/к/rtpkcs11ecp.so --key-label МойГОСТ`. Модуль обязан рекламировать
-`CKM_GOSTR3410_WITH_GOSTR3411_2012_256`; если он умеет только «сырой»
-`CKM_GOSTR3410` (подпись готового хэш-кода), подпись не выполняется — с явной
-ошибкой, а не тихой подменой режима.
-
-Пароль на ключ: переменная `OPENESIGN_KEY_PASSWORD`, stdin или интерактивный ввод без эха.
-Каталог данных: `%APPDATA%\OpenESign` (Windows), `~/.openesign` (Linux/macOS);
-существующий каталог прежнего имени (`%APPDATA%\ESign`, `~/.esign`) подхватывается
-автоматически. Переменная `OPENESIGN_DATA_DIR` (или старая `ESIGN_DATA_DIR`)
-переопределяет всё, в том числе портативный режим.
 
 Коды возврата: `0` — успех, `1` — ошибка, `2` — проверка не пройдена,
-`3` — нет пароля, `4` — неверный пароль, `5` — активное содержимое в PDF.
-
-## Что умеет окно приложения
-
-* Подпись PDF одной кнопкой; есть пакетная подпись папки.
-* «Любой файл → .sig»: подпись любого файла, не только PDF.
-* Штамп на подпись: настраиваются цвет, логотип, какие данные писать,
-  положение — мышью прямо на отрендеренной странице документа; высота подбирается сама.
-* Сертификат: создание самоподписанного сертификата, установка в доверенные, экспорт.
-* Проверка PDF и отдельных файлов; отчёт о проверке сохраняется в PDF.
-* Журнал подписей (локальный SQLite) с хеш-цепочкой — показывает, что и когда подписывалось.
-* Токен (PKCS#11): подпись PDF/файлов ключом на токене, PIN запрашивается при подписи.
+`3` — нет пароля, `4` — неверный пароль, `5` — активное содержимое PDF.
+Подробности: [docs/CLI.md](docs/CLI.md), [docs/pkcs11.md](docs/pkcs11.md).
 
 ## Форматы данных
 
-Файлы старых установок продолжают работать:
-
 | Что | Формат |
 |---|---|
-| `config.json` | обычные настройки в JSON (`common_name`, `organization`, `unit`, `country`, `region`, `city`, `valid_days`, `stamp_*`, …) |
-| `cert/cert.pfx` | ключ + сертификат в PKCS#12 (AES-256, 400 000 итераций) |
-| `cert/gost_key.der`, `cert/gost_cert.der` | ГОСТ: ключ в PKCS#8 (скаляр LE), сертификат в DER. С паролем ключ хранится как `EncryptedPrivateKeyInfo` (PBES2/PBKDF2-SHA256/AES-256, 400 000 итераций), без пароля — открытым |
+| `config.json` | настройки в JSON (`common_name`, `organization`, `valid_days`, `stamp_*`, …) |
+| `cert/cert.pfx` | ключ + сертификат PKCS#12 (AES-256, 400 000 итераций) |
+| `cert/gost_key.der`, `cert/gost_cert.der` | ГОСТ: PKCS#8 (скаляр LE) и DER-сертификат |
 | `cert/cert.pem`, `trust/*.pem` | сертификаты в PEM (корни доверия) |
 | `audit.db` | локальный SQLite-журнал с SHA-256 цепочкой |
-| `.sig` | отсоединённая подпись CMS/PKCS#7 (RSA/ECDSA или ГОСТ) |
+| `.sig` | отсоединённая подпись CMS/PKCS#7 |
 
-В ГОСТ-сертификат из `config.json` попадают `C, ST, L, O, OU, CN` — те же поля,
-что и в RSA-режиме (`C` — две латинские буквы, PrintableString по RFC 5280).
-
-## Если просмотрщик говорит «подпись недействительна»
-
-Это нормально для самоподписанного сертификата: подпись хорошая, просто
-просмотрщик (Acrobat, FineReader, браузер, LibreOffice) не знает ваш сертификат.
-Решение на Windows: **Настройки → Доверие и просмотрщики → «Установить в доверенные (Windows)»**
-(кнопка вызывает `certutil -addstore -f Root cert.pem` через UAC), либо вручную —
-двойной щелчок по `cert.pem` → «Установить» → «Доверенные корневые центры сертификации».
-Для других программ и платформ: [docs/TRUST.md](docs/TRUST.md).
-
-**ГОСТ и чужие программы.** ГОСТ-подпись понимают только ГОСТ-стеки (КриптоПро,
-`openssl` с `gost-engine`, браузеры с поддержкой ГОСТ). Acrobat и LibreOffice
-ГОСТ не проверяют вообще — это не признак испорченной подписи.
-
-## Как это проверяется
-
-| Проверка | Где | Что доказывает |
-|---|---|---|
-| `cargo test` по крейтам | локально и CI | KAT RFC 6986 (Стрибог-256/512), RFC 7091 §7 (подпись), RFC 9215 D.2 (ключ), roundtrip-тесты |
-| Интероп Rust ↔ Python | CI (Windows и Linux) | нашу подпись проверяет `pyHanko`/`cryptography` (RSA, ECDSA) и `gostcrypto` (ГОСТ); обратное направление — Python подписывает, Rust проверяет |
-| Третий арбитр: OpenSSL + `gost-engine` | CI (Linux) | эталонная ГОСТ-реализация разбирает наш сертификат, сверяет Стрибог-256 и проверяет подпись сертификата, `.sig` и PDF |
-| `cargo fmt --check`, `cargo clippy -D warnings` | CI (Linux) | стиль и статический анализ |
-
-Три независимых workflow: `Build Windows .exe` (сборка, тесты, интероп, артефакты
-и релиз по тегу), `ГОСТ-интероп (Linux, третий арбитр)`, `Линт (fmt + clippy)`.
-
-Воспроизвести ГОСТ-часть локально:
+## Сборка и тесты
 
 ```bash
-cargo test -p openesign-gost                                      # примитивы
-cargo test -p openesign-core --lib gost::                       # PKIX/CMS
-cargo test -p openesign-pdf --test gost_pdf                     # подпись PDF ГОСТ-ключом
-OPENESIGN_INTEROP_ONLY=gost bash tests/interop/run_interop.sh target/release/openesign
-# 512-битные примитивы против gostcrypto:
-cargo run -p openesign-gost --example interop512 -- streebog $(printf 'gost-512 interop check' | xxd -p)
+cargo build --release            # workspace (без GUI)
+cargo test --workspace --exclude openesign-gui --jobs 2
+cargo test -p openesign-api      # smoke-тесты сервиса
+cargo clippy --workspace --exclude openesign-gui --all-targets -- -D warnings
+cargo fmt --all -- --check
+make lint                        # быстрые проверки без docker/helm/terraform
 ```
 
-## Ограничения
-
-* Зашифрованные PDF не поддерживаются.
-* Проверка иностранных подписей включает SHA-256/384/512, унаследованный SHA-1
-  (только проверка!), RSA PKCS#1 v1.5 и RSASSA-PSS, ECDSA P-256/P-384, Ed25519.
-  ECDSA P-521, DSA и RSA-MD5 не поддерживаются.
-* ГОСТ: набор `paramSetA` обеих длин (256 и 512) в сертификатах и отсоединённых
-  `.sig`; подпись **PDF** есть только для 256 бит. На токене ГОСТ-подпись работает
-  для 256 бит (отсоединённая CMS `.sig`); подпись PDF ГОСТ-ключом с токена пока
-  не включена, 512-битные ГОСТ-ключи на токене только распознаются. ГОСТ-путь
-  PKCS#11 проверен на мок-модуле и **не проверялся на реальном носителе** —
-  Рутокена и JaCarta в среде разработки нет. Окно приложения (GUI) пока умеет
-  только RSA/ECDSA — ГОСТ-подпись есть лишь в консольной утилите. Уровень PAdES
-  для ГОСТ — B-B (без метки времени и LTA).
-* Доверие строится на вашем же сертификате (`cert/cert.pem` + `trust/*.pem`),
-  проверка цепочки до внешнего УЦ, CRL/OCSP для ГОСТ не реализованы.
-
-## Безопасность
-
-* Пароль живёт только в памяти процесса (`mlock`/`VirtualLock`), зануляется при выходе;
-  в GUI есть 15-минутный тайм-аут и блокировка после ошибок ввода.
-* Ключ на диске — `cert.pfx` (RSA/ECDSA) или `gost_key.der` (ГОСТ); оба могут
-  быть зашифрованы паролем. ГОСТ-ключ пишется как `EncryptedPrivateKeyInfo`
-  (PBES2, как у `cert.pfx`) и в любом случае с правами 0600 на Unix.
-  При подписи с токена ключ не касается диска.
-* PIN токена не пишется в аргументы, конфиг и журнал; хранится только в памяти.
-* Журнал — локальный SQLite с хеш-цепочкой; `openesign journal` проверяет её целостность.
-* Перед подписанием PDF сканируется на активное содержимое (JavaScript, Launch, AA,
-  RichMedia, EmbeddedFiles, OpenAction, URI) — предупреждение не даст подписать
-  документ «вслепую».
-* Никакой сети, кроме обращения к `tsa_url`, если вы включили метку времени.
-
-## Лицензия
-
-GNU General Public License, версия 3 или любая более поздняя
-(`GPL-3.0-or-later`). Полный текст лицензии — в файле [LICENSE](LICENSE), на
-русском языке; юридическую силу имеет оригинальный английский текст
-<https://www.gnu.org/licenses/gpl-3.0.txt>.
-
-Коротко о правах: программу можно использовать, изучать, изменять и
-распространять, в том числе за деньги; если вы распространяете изменённую
-версию, её исходники должны быть открыты на тех же условиях.
-
-Сторонний код в `third_party/pdf_signer` сохраняет свою лицензию — файл
-`third_party/pdf_signer/LICENSE` и `PATCHES.md`.
+Окно приложения собирается отдельно на Windows: `cargo build -p openesign-gui`
+(нужен WebView2).
 
 ## Документация
 
-* [docs/KEY_LIFECYCLE.md](docs/KEY_LIFECYCLE.md) — как создать, сменить и отозвать ключ
-* [docs/TRUST.md](docs/TRUST.md) — как добавить сертификат в доверенные
-* [docs/pkcs11.md](docs/pkcs11.md) — подпись с токена (PKCS#11)
-* [docs/SMARTSCREEN.md](docs/SMARTSCREEN.md) — почему предупреждение SmartScreen и что делать
-* [CHANGELOG.md](CHANGELOG.md) — что менялось от версии к версии
+* [docs/monitoring.md](docs/monitoring.md) — метрики, дашборд, алерты, Loki
+* [docs/secrets.md](docs/secrets.md) — Vault, ESO, Agent Injector
+* [infra/terraform/README.md](infra/terraform/README.md) — инфраструктура в Yandex Cloud
+* [docs/CLI.md](docs/CLI.md) — консольная утилита
+* [docs/KEY_LIFECYCLE.md](docs/KEY_LIFECYCLE.md) — жизненный цикл ключа
+* [docs/TRUST.md](docs/TRUST.md) — доверие и корни сертификатов
+* [docs/pkcs11.md](docs/pkcs11.md) — работа с токенами
+* [docs/RELEASE.md](docs/RELEASE.md) — как выпускается релиз
+* [docs/ROADMAP.md](docs/ROADMAP.md) — что дальше
 
-## Безопасность и участие
+## Участие и безопасность
 
-| Документ | О чём |
-|---|---|
-| [`SECURITY.md`](SECURITY.md) | модель угроз: активы, векторы, таблица мер, что проверено **и что нет**; как сообщить об уязвимости |
-| [`CONTRIBUTING.md`](CONTRIBUTING.md) | как помочь: тестирование на носителях, аудит, документация; стандарты кода |
-| [`docs/CLI.md`](docs/CLI.md) | коды возврата, `--json`, `--verbose` — для скриптов и CI |
-| [`docs/RELEASE.md`](docs/RELEASE.md) | как выпускается релиз, проверка SHA-256, подпись кода Windows |
-| [`docs/ROADMAP.md`](docs/ROADMAP.md) | что дальше и почему в таком порядке |
+Правила — в [CONTRIBUTING.md](CONTRIBUTING.md), политика раскрытия уязвимостей —
+в [SECURITY.md](SECURITY.md). Коммиты — в формате Conventional Commits.
 
-Проверки в CI: `fmt`/`clippy`/тесты, ГОСТ-интероп (`gostcrypto`, `gost-engine`),
-независимая проверка ГОСТ-512, `cargo-deny`, Miri, фаззинг парсеров, сборка под
-Windows/Linux/macOS.
+## Лицензия
+
+GPL-3.0-or-later. Полный текст — в [LICENSE](LICENSE) (русский перевод;
+юридическую силу имеет английский оригинал).

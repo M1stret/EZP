@@ -7,6 +7,7 @@ members = [
     "crates/openesign-core",
     "crates/openesign-pdf",
     "crates/openesign-cli",
+    "crates/openesign-api",
     # GUI собирается отдельно на Windows (нужен WebView2):
     #   cargo build -p openesign-gui
     # В workspace по умолчанию не входит, чтобы `cargo build` в Linux-песочнице

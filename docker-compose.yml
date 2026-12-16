@@ -1,0 +1,136 @@
+# Демо-стенд «всё в одном»: сервис подписи, Vault, Prometheus, Grafana.
+#
+#   docker compose up -d --build
+#   open http://localhost:8080/healthz   # сервис
+#   open http://localhost:9090           # Prometheus
+#   open http://localhost:3000           # Grafana (admin / admin)
+#
+# Это стенд для демонстрации, а не продакшен-конфигурация: Vault работает
+# в dev-режиме с root-токеном `root`, Grafana — с паролем по умолчанию,
+# TLS нигде не настроен. Подробности — в README и docs/.
+
+name: openesign
+
+services:
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: openesign-api:local
+    container_name: openesign-api
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      BIND_ADDR: 0.0.0.0:8080
+      LOG_LEVEL: info
+      OPENESIGN_DATA_DIR: /tmp/openesign
+      # Ключ подписи. По умолчанию — файл из ./dev-keys (см. README).
+      # Чтобы брать ключ из Vault, раскомментируйте три строки ниже
+      # и выполните `docker compose --profile vault up -d`.
+      OPENESIGN_KEY_PATH: /etc/openesign/key.pfx
+      OPENESIGN_KEY_PASSWORD: ${OPENESIGN_KEY_PASSWORD:-}
+      # VAULT_ADDR: http://vault:8200
+      # VAULT_TOKEN: root
+      # VAULT_SECRET_PATH: secret/data/openesign
+    volumes:
+      - ./dev-keys:/etc/openesign:ro
+      - api-data:/tmp/openesign
+    depends_on:
+      vault:
+        condition: service_healthy
+        required: false
+    healthcheck:
+      # В slim-образе нет curl — проверяем доступность порта средствами bash.
+      test: ["CMD-SHELL", "timeout 2 bash -c 'echo > /dev/tcp/127.0.0.1/8080' || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+
+  # Vault в dev-режиме. Профиль `vault` — чтобы не поднимать его без надобности:
+  #   docker compose --profile vault up -d
+  vault:
+    image: hashicorp/vault:1.17
+    container_name: openesign-vault
+    profiles: ["vault"]
+    restart: unless-stopped
+    cap_add:
+      - IPC_LOCK
+    ports:
+      - "8200:8200"
+    environment:
+      VAULT_DEV_ROOT_TOKEN_ID: root
+      VAULT_DEV_LISTEN_ADDRESS: 0.0.0.0:8200
+      VAULT_ADDR: http://127.0.0.1:8200
+    command: server -dev
+    healthcheck:
+      test: ["CMD", "vault", "status"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # Однократная заливка ключа в Vault KV v2 из ./dev-keys/key.pfx:
+  #   docker compose --profile vault up vault-init
+  # Секрет читается сервисом как поле `key` (base64), см. docs/secrets.md.
+  vault-init:
+    image: hashicorp/vault:1.17
+    container_name: openesign-vault-init
+    profiles: ["vault"]
+    depends_on:
+      vault:
+        condition: service_healthy
+    environment:
+      VAULT_ADDR: http://vault:8200
+      VAULT_TOKEN: root
+    volumes:
+      - ./dev-keys:/keys:ro
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -e
+        if [ ! -f /keys/key.pfx ]; then
+          echo "нет /keys/key.pfx — создайте ключ (см. README) и повторите" >&2
+          exit 1
+        fi
+        base64 -w0 /keys/key.pfx > /tmp/key.b64
+        vault kv put secret/openesign key=@/tmp/key.b64
+        echo "секрет secret/data/openesign записан"
+
+  prometheus:
+    image: prom/prometheus:v2.54.0
+    container_name: openesign-prometheus
+    restart: unless-stopped
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./deploy/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=6h
+      - --web.enable-lifecycle
+    depends_on:
+      - api
+
+  grafana:
+    image: grafana/grafana:11.2.0
+    container_name: openesign-grafana
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./deploy/monitoring/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on:
+      - prometheus
+
+volumes:
+  api-data:
+  prometheus-data:
+  grafana-data:

@@ -1,0 +1,21 @@
+# Всё, что не нужно образу: история git, артефакты сборки, тесты, документация.
+.git
+.gitignore
+.github
+target
+**/target
+fuzz
+tests
+docs
+assets
+deploy
+infra
+*.md
+!crates/**/README.md
+build.bat
+build.sh
+*.exe
+*.zip
+*.pdf
+*.pfx
+.DS_Store

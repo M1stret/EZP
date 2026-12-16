@@ -19,7 +19,6 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
-  IMAGE_NAME: ghcr.io/${{ github.repository_owner }}/openesign-api
 
 jobs:
   test:
@@ -75,6 +74,13 @@ jobs:
       packages: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      # Имя образа в нижнем регистре: Docker и реестр не принимают заглавные
+      # буквы в пути (владелец репозитория — M1stret), Trivy на таком имени падает.
+      - name: Имя образа
+        run: |
+          owner="$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')"
+          echo "IMAGE_NAME=ghcr.io/${owner}/openesign-api" >> "$GITHUB_ENV"
 
       - name: QEMU (для multi-arch в будущем)
         uses: docker/setup-qemu-action@v3

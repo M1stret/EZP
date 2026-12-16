@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# Сборка демо-сервиса ГОСТ-подписи: builder на rust:1.82-bookworm,
+# Сборка демо-сервиса ГОСТ-подписи: builder на rust:1.100-bookworm,
 # runtime на debian:bookworm-slim с ca-certificates.
 #
 # Контекст сборки — корень репозитория (нужны workspace-манифесты, крейты и
@@ -8,7 +8,9 @@
 #
 # Сервис работает от непривилегированного пользователя 65532 и слушает 0.0.0.0:8080.
 
-FROM rust:1.82-bookworm AS builder
+# 1.82 не годится: rusqlite 0.44 и aes 0.9.4 требуют rustc >= 1.89,
+# поэтому образ соответствует стабл-тулчейну, на котором идёт CI.
+FROM rust:1.100-bookworm AS builder
 
 WORKDIR /src
 
